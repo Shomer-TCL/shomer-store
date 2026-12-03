@@ -1,0 +1,134 @@
+package com.shomer.store.ui
+
+import android.app.Activity
+import android.content.Intent
+import android.text.format.Formatter
+import com.shomer.store.core.Config
+import com.shomer.store.core.Entry
+import com.shomer.store.core.Installer
+import com.shomer.store.core.Policy
+import com.shomer.store.core.Release
+import com.shomer.store.core.Updater
+import com.shomer.store.core.Verifier
+
+/** The actions one app offers, as rows. Used by the app screen and the hold-OK menu. */
+class AppActions(private val activity: Activity, private val refresh: () -> Unit) {
+
+    private val policy = Policy(activity)
+
+    fun rows(e: Entry): List<Row> {
+        val out = mutableListOf<Row>()
+        val self = activity.packageName
+        val protected = Config.isProtected(e.packageName, self)
+        val rel = e.releases
+
+        if (!e.installed && rel != null) {
+            out += Row("Install ${rel.latest.versionName}", sizeLine(rel.latest), onClick = { install(rel.latest, e.label) })
+        }
+        if (e.installed && e.state?.hasUpdate == true && rel != null) {
+            val newer = e.state.newer
+            out += Row(
+                "Update to ${rel.latest.versionName}",
+                if (e.state.forced) "Required update" else sizeLine(rel.latest),
+                onClick = { install(rel.latest, e.label) },
+            )
+            if (newer.size > 1) {
+                out += Row("Choose version…", "${newer.size} newer versions", onClick = { chooseVersion(newer, e.label) })
+            }
+        }
+        if (!e.installed) return out
+
+        if (activity.packageManager.getLaunchIntentForPackage(e.packageName) != null && e.packageName != self) {
+            out += Row("Open", onClick = { open(e.packageName) })
+        }
+        if (!protected && !e.system) {
+            out += Row("Uninstall", onClick = {
+                ListDialog.confirm(activity, "Uninstall ${e.label}?", "Uninstall") { uninstall(e) }
+            })
+        }
+        if (!protected) {
+            out += Row("Force stop", onClick = { report(policy.forceStop(e.packageName), "Stopped") })
+            if (policy.isDeviceOwner) {
+                val hidden = policy.isHidden(e.packageName)
+                out += Row(if (hidden) "Unhide" else "Hide", onClick = {
+                    report(policy.setHidden(e.packageName, !hidden), if (hidden) "Shown again" else "Hidden")
+                    refresh()
+                })
+            }
+            val enabled = policy.isEnabled(e.packageName)
+            out += Row(if (enabled) "Disable" else "Enable", onClick = {
+                if (enabled) {
+                    ListDialog.confirm(activity, "Disable ${e.label}?", "Disable") {
+                        report(policy.setEnabled(e.packageName, false), "Disabled"); refresh()
+                    }
+                } else {
+                    report(policy.setEnabled(e.packageName, true), "Enabled"); refresh()
+                }
+            })
+            out += Row("Clear data", onClick = {
+                ListDialog.confirm(activity, "Delete all data of ${e.label}?", "Clear data") {
+                    policy.clearData(e.packageName) { ok -> activity.runOnUiThread { report(ok, "Data cleared"); refresh() } }
+                }
+            })
+        }
+        out += Row("Clear cache", onClick = { report(policy.clearCache(e.packageName), "Cache cleared"); refresh() })
+        out += Row("Permissions", onClick = {
+            activity.startActivity(Intent(activity, PermissionsActivity::class.java).putExtra("pkg", e.packageName))
+        })
+        return out
+    }
+
+    private fun sizeLine(r: Release): String? =
+        if (r.size > 0) Formatter.formatShortFileSize(activity, r.size) else null
+
+    private fun chooseVersion(newer: List<Release>, label: String) {
+        ListDialog(activity, "Update $label to", newer.map { r ->
+            Row(r.versionName, if (r.force) "Required" else sizeLine(r), onClick = { install(r, label) })
+        }).show()
+    }
+
+    fun install(r: Release, label: String) {
+        val busy = BusyDialog(activity, "Downloading $label ${r.versionName}…").also { it.show() }
+        Bg.run(activity, {
+            Updater.installRelease(activity, r) { n ->
+                activity.runOnUiThread { busy.update("Downloading $label… ${Formatter.formatShortFileSize(activity, n)}") }
+            }
+        }) { res ->
+            busy.dismiss()
+            finish(res, "$label ${r.versionName} installed")
+        }
+    }
+
+    private fun uninstall(e: Entry) {
+        val busy = BusyDialog(activity, "Removing ${e.label}…").also { it.show() }
+        Bg.run(activity, { Installer.uninstall(activity, e.packageName) }) { res ->
+            busy.dismiss()
+            finish(res, "${e.label} removed")
+        }
+    }
+
+    private fun finish(res: Result<Installer.Outcome>, okText: String) {
+        val err = res.exceptionOrNull()
+        when {
+            err is Verifier.Rejected -> message("Not installed", err.message ?: "Refused")
+            err != null -> message("Failed", err.message ?: err.javaClass.simpleName)
+            res.getOrNull()?.ok == true -> activity.toastShort(okText)
+            else -> message("Failed", res.getOrNull()?.message ?: "Unknown error")
+        }
+        refresh()
+    }
+
+    private fun message(heading: String, text: String) {
+        ListDialog(activity, "$heading: $text", listOf(Row("OK", onClick = {}))).show()
+    }
+
+    private fun open(pkg: String) {
+        activity.packageManager.getLaunchIntentForPackage(pkg)?.let { activity.startActivity(it) }
+    }
+
+    private fun report(ok: Boolean, okText: String) {
+        if (ok) activity.toastShort(okText) else message("Failed", "The phone refused this action")
+    }
+}
+
+fun Activity.toastShort(text: String) = android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_SHORT).show()

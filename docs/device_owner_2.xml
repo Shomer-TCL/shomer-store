@@ -1,0 +1,6 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<!-- /data/system/device_owner_2.xml (owner system:system, mode 0600). Example for Android 11. -->
+<root>
+<device-owner package="com.shomer.store" name="" component="com.shomer.store/com.shomer.store.core.AdminReceiver" userRestrictionsMigrated="true" canAccessDeviceIds="true" />
+<device-owner-context userId="0" />
+</root>

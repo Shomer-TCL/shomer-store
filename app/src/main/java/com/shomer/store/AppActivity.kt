@@ -1,0 +1,89 @@
+package com.shomer.store
+
+import android.app.usage.StorageStatsManager
+import android.os.Bundle
+import android.os.Process
+import android.os.storage.StorageManager
+import android.text.format.Formatter
+import com.shomer.store.core.Catalog
+import com.shomer.store.core.Config
+import com.shomer.store.core.Entry
+import com.shomer.store.core.Policy
+import com.shomer.store.core.Verifier
+import com.shomer.store.ui.AppActions
+import com.shomer.store.ui.Bg
+import com.shomer.store.ui.ListScreen
+import com.shomer.store.ui.Row
+import java.io.File
+
+/** One app: its details first, then every action it allows. */
+class AppActivity : ListScreen() {
+
+    private lateinit var pkg: String
+    private lateinit var actions: AppActions
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        pkg = intent.getStringExtra("pkg") ?: run { finish(); return }
+        actions = AppActions(this) { load() }
+        footer.text = "Back"
+    }
+
+    override fun onResume() {
+        super.onResume()
+        load()
+    }
+
+    private fun load() {
+        Bg.run(this, { Catalog.entry(this, pkg)?.let { it to info(it) } }) { res ->
+            val pair = res.getOrNull()
+            if (pair == null) {
+                header.text = pkg
+                showRows(listOf(Row("Not installed and not in the releases")), 0)
+            } else {
+                val (e, infoRows) = pair
+                header.text = e.label
+                showRows(infoRows + actions.rows(e))
+            }
+        }
+    }
+
+    /** Detail lines (run off the main thread: sizes take a moment). */
+    private fun info(e: Entry): List<Row> {
+        val rows = mutableListOf<Row>()
+        rows += Row(e.label, e.packageName, e.icon)
+        if (e.installed) {
+            val pi = Verifier.installedInfo(this, pkg)
+            rows += Row("Installed", "${e.installedVersion} (${pi?.longVersionCode ?: "?"})")
+            sizeOf(pkg)?.let { rows += Row("Size", it) }
+            val policy = Policy(this)
+            val flags = mutableListOf<String>()
+            if (e.system) flags += "System app"
+            if (Config.isProtected(pkg, packageName)) flags += "Protected"
+            if (policy.isHidden(pkg)) flags += "Hidden"
+            if (!policy.isEnabled(pkg)) flags += "Disabled"
+            if (pkg.startsWith(Config.PACKAGE_PREFIX) && !Verifier.installedAllowed(this, pkg)) flags += "Wrong key"
+            if (flags.isNotEmpty()) rows += Row("Status", flags.joinToString(", "))
+        }
+        e.releases?.let { r ->
+            val newest = r.latest
+            rows += Row("Latest release", newest.versionName + if (newest.force) " (required)" else "")
+        }
+        return rows
+    }
+
+    private fun sizeOf(pkg: String): String? {
+        try {
+            val ssm = getSystemService(StorageStatsManager::class.java)
+            val s = ssm.queryStatsForPackage(StorageManager.UUID_DEFAULT, pkg, Process.myUserHandle())
+            val total = s.appBytes + s.dataBytes + s.cacheBytes
+            return "${fmt(total)} (app ${fmt(s.appBytes)}, data ${fmt(s.dataBytes)}, cache ${fmt(s.cacheBytes)})"
+        } catch (e: Exception) {
+            // Without PACKAGE_USAGE_STATS only the APK size is known.
+            val path = Verifier.installedInfo(this, pkg)?.applicationInfo?.sourceDir ?: return null
+            return "${fmt(File(path).length())} (APK)"
+        }
+    }
+
+    private fun fmt(n: Long) = Formatter.formatShortFileSize(this, n)
+}

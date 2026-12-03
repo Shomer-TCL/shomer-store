@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<!-- /data/system/device_policies.xml (owner system:system, mode 0600). Example for Android 11, user 0. -->
+<policies setup-complete="true" provisioning-state="3">
+<admin name="com.shomer.store/com.shomer.store.core.AdminReceiver">
+<policies flags="0" />
+<strong-auth-unlock-timeout value="0" />
+</admin>
+</policies>

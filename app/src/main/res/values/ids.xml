@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="row_icon" type="id" />
+    <item name="row_title" type="id" />
+    <item name="row_subtitle" type="id" />
+    <item name="row_badge" type="id" />
+</resources>
