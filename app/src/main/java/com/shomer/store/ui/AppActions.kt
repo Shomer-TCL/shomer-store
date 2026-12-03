@@ -10,6 +10,7 @@ import com.shomer.store.core.Policy
 import com.shomer.store.core.Release
 import com.shomer.store.core.Updater
 import com.shomer.store.core.Verifier
+import com.shomer.store.PermissionsActivity
 
 /** The actions one app offers, as rows. Used by the app screen and the hold-OK menu. */
 class AppActions(private val activity: Activity, private val refresh: () -> Unit) {

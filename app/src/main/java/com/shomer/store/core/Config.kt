@@ -33,7 +33,7 @@ object Config {
     /** SHA-256 of the store's own signing certificate. */
     fun ownCert(context: Context): String {
         val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-        val signers = info.signingInfo.apkContentsSigners
+        val signers = info.signingInfo!!.apkContentsSigners
         return sha256Hex(signers[0].toByteArray())
     }
 
