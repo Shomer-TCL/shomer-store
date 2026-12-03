@@ -4,4 +4,5 @@
     <item name="row_title" type="id" />
     <item name="row_subtitle" type="id" />
     <item name="row_badge" type="id" />
+    <item name="row_progress" type="id" />
 </resources>

@@ -36,8 +36,10 @@ class MainActivity : ListScreen() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        actions = AppActions(this) { reload(network = false) }
-        footer.text = "Menu          ◀ ▶ tabs"
+        actions = AppActions(this, onProgress = { pkg, p, line -> showProgress(pkg, p, line) }) { reload(network = false) }
+        header.text = "Shomer Store"
+        footer.text = "Menu"
+        footerHint.text = "◀ ▶ tabs · hold OK: more"
         reload(network = true)
     }
 
@@ -62,13 +64,22 @@ class MainActivity : ListScreen() {
         }
     }
 
+    /** Live install progress on the app's own card; null progress puts the card back. */
+    private fun showProgress(pkg: String, progress: Int?, line: String?) {
+        val shown = visible()
+        val i = shown.indexOfFirst { it.packageName == pkg }
+        if (i < 0) return
+        val base = rowFor(shown[i])
+        adapter.update(i, if (progress == null) base else base.copy(subtitle = line, progress = progress, badge = null))
+    }
+
     private fun drawHeader(status: String?) {
-        val names = tabs.mapIndexed { i, t -> if (i == tab) "[$t]" else t }.joinToString(" ")
+        setTabs(tabs, tab)
         val note = status
             ?: Catalog.releasesError?.let { "Offline: $it" }
             ?: if (!Policy(this).isDeviceOwner) "Not device owner: limited" else null
             ?: if (DevMode.isOn(this)) "Developer mode ON" else null
-        header.text = if (note != null) "$names\n$note" else names
+        setStatus(note)
     }
 
     private fun visible(): List<Entry> = when (tab) {
@@ -78,22 +89,7 @@ class MainActivity : ListScreen() {
     }
 
     private fun drawList(keep: Int = focusedPosition()) {
-        val rows = visible().map { e ->
-            val sub = when {
-                e.hasUpdate -> "${e.installedVersion} → ${e.latestVersion}"
-                e.installed -> e.installedVersion?.ifEmpty { e.packageName } ?: e.packageName
-                else -> "Not installed · ${e.latestVersion}"
-            }
-            val badge = when {
-                e.state?.forced == true -> "Required"
-                e.hasUpdate -> "Update"
-                !e.installed -> "Get"
-                else -> null
-            }
-            Row(e.label, sub, e.icon, badge,
-                onHold = { ListDialog(this, e.label, actions.rows(e)).show() },
-                onClick = { open(e) })
-        }
+        val rows = visible().map { e -> rowFor(e) }
         if (rows.isEmpty()) {
             val msg = when {
                 loading -> "Loading…"
@@ -104,6 +100,23 @@ class MainActivity : ListScreen() {
         } else {
             showRows(rows, keep)
         }
+    }
+
+    private fun rowFor(e: Entry): Row {
+            val sub = when {
+                e.hasUpdate -> "${e.installedVersion} → ${e.latestVersion}"
+                e.installed -> e.installedVersion?.ifEmpty { e.packageName } ?: e.packageName
+                else -> "Not installed · ${e.latestVersion}"
+            }
+            val badge = when {
+                e.state?.forced == true -> "Required"
+                e.hasUpdate -> "Update"
+                !e.installed -> "New"
+                else -> "Installed"
+            }
+            return Row(e.label, sub, e.icon, badge,
+                onHold = { ListDialog(this, e.label, actions.rows(e)).show() },
+                onClick = { open(e) })
     }
 
     private fun open(e: Entry) {

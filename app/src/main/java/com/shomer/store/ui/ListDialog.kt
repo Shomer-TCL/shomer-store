@@ -24,17 +24,19 @@ class ListDialog(context: Context, private val heading: String?, private val row
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
-        val pad = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 6f, context.resources.displayMetrics).toInt()
-        val root = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val d = { v: Float -> Ui.dp(context, v) }
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, d(6f), 0, d(6f))
+        }
         if (!heading.isNullOrEmpty()) {
-            root.addView(TextView(context).apply {
+            root.addView(Ui.text(context, 15f, R.color.fg, bold = true).apply {
                 text = heading
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                setTextColor(context.getColor(R.color.fg))
-                setPadding(pad, pad, pad, pad)
+                maxLines = 3
+                setPadding(d(12f), d(4f), d(12f), d(6f))
             })
         }
-        val adapter = RowAdapter(context)
+        val adapter = RowAdapter(context, compact = true)
         adapter.submit(rows.map { row ->
             row.copy(
                 onClick = row.onClick?.let { action -> { dismiss(); action() } },
@@ -45,8 +47,14 @@ class ListDialog(context: Context, private val heading: String?, private val row
             layoutManager = LinearLayoutManager(context)
             this.adapter = adapter
             itemAnimator = null
+            clipToPadding = false
+            clipChildren = false
         }
-        root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(Ui.text(context, 11f, R.color.dim).apply {
+            text = "OK select · Back close"
+            setPadding(d(12f), d(4f), d(12f), 0)
+        })
         setContentView(root)
         window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         ListKeys.focusFirst(list)

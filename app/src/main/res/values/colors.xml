@@ -1,10 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#FF000000</color>
-    <color name="fg">#FFFFFFFF</color>
-    <color name="dim">#FFB0B0B0</color>
-    <color name="accent">#FF2E7DFF</color>
+    <!-- "Midnight cards": slate surfaces, one electric-blue accent, state colours only on chips. -->
+    <color name="bg">#FF0B0E13</color>
+    <color name="surface">#FF161B22</color>
+    <color name="surface_focus">#FF1E2A3C</color>
+    <color name="fg">#FFF2F4F7</color>
+    <color name="dim">#FF9AA4B2</color>
+    <color name="accent">#FF3D8BFF</color>
     <color name="accent_fg">#FFFFFFFF</color>
-    <color name="warn">#FFFFB300</color>
-    <color name="header_bg">#FF1A1A1A</color>
+    <color name="ok">#FF2FBF71</color>
+    <color name="warn">#FFFFB020</color>
+    <color name="chip">#FF2A313C</color>
+    <color name="track">#FF2A313C</color>
+    <color name="header_bg">#FF0B0E13</color>
 </resources>

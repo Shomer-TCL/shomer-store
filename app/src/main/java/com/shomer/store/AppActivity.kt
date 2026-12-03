@@ -25,8 +25,9 @@ class AppActivity : ListScreen() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pkg = intent.getStringExtra("pkg") ?: run { finish(); return }
-        actions = AppActions(this) { load() }
+        actions = AppActions(this, onProgress = { _, p, line -> showProgress(p, line) }) { load() }
         footer.text = "Back"
+        footerHint.text = "OK: do it"
     }
 
     override fun onResume() {
@@ -46,6 +47,13 @@ class AppActivity : ListScreen() {
                 showRows(infoRows + actions.rows(e))
             }
         }
+    }
+
+    /** Install progress on the app's card at the top. */
+    private fun showProgress(progress: Int?, line: String?) {
+        val top = adapter.rowAt(0) ?: return
+        adapter.update(0, if (progress == null) top.copy(subtitle = pkg, progress = null)
+            else top.copy(subtitle = line, progress = progress))
     }
 
     /** Detail lines (run off the main thread: sizes take a moment). */

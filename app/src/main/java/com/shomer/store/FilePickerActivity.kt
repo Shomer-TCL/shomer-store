@@ -23,7 +23,7 @@ class FilePickerActivity : ListScreen() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        footer.text = "OK: open / install   Back: up"
+        footer.text = "Back: up"; footerHint.text = "OK: open / install"
         val download = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         show(if (download.isDirectory) download else Environment.getExternalStorageDirectory())
     }

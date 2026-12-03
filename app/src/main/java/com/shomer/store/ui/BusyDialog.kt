@@ -13,14 +13,17 @@ class BusyDialog(context: Context, private val message: String) : Dialog(context
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
-        val pad = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 12f, context.resources.displayMetrics).toInt()
-        label = TextView(context).apply {
-            text = message
-            setTextColor(context.getColor(R.color.fg))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            setPadding(pad, pad, pad, pad)
+        val d = { v: Float -> Ui.dp(context, v) }
+        val root = android.widget.LinearLayout(context).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(d(16f), d(16f), d(16f), d(16f))
         }
-        setContentView(label)
+        label = Ui.text(context, 15f, R.color.fg, bold = true).apply { text = message }
+        root.addView(label)
+        root.addView(Ui.bar(context).apply { isIndeterminate = true },
+            android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, d(4f)).apply { topMargin = d(12f) })
+        setContentView(root)
+        window?.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
         setCancelable(false)
     }
 

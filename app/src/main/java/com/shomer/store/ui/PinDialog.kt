@@ -20,30 +20,33 @@ class PinDialog(context: Context, private val heading: String, private val onPin
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
-        val pad = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 8f, context.resources.displayMetrics).toInt()
+        val d = { v: Float -> Ui.dp(context, v) }
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
+            setPadding(d(16f), d(14f), d(16f), d(12f))
         }
-        root.addView(TextView(context).apply {
-            text = heading
-            setTextColor(context.getColor(R.color.fg))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        })
+        root.addView(Ui.text(context, 15f, R.color.fg, bold = true).apply { text = heading })
         field = EditText(context).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
             imeOptions = EditorInfo.IME_ACTION_DONE
             setTextColor(context.getColor(R.color.fg))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            letterSpacing = 0.3f
+            gravity = android.view.Gravity.CENTER
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = d(10f).toFloat()
+                setColor(context.getColor(R.color.bg))
+                setStroke(d(2f), context.getColor(R.color.accent))
+            }
+            setPadding(d(8f), d(8f), d(8f), d(8f))
             setSingleLine()
             setOnEditorActionListener { _, _, _ -> submit(); true }
         }
-        root.addView(field)
-        root.addView(TextView(context).apply {
-            text = "OK: done   Back: cancel"
-            setTextColor(context.getColor(R.color.dim))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        })
+        root.addView(field, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            android.view.ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = d(10f); bottomMargin = d(8f) })
+        root.addView(Ui.text(context, 12f, R.color.dim).apply { text = "OK done · Back cancel" })
         setContentView(root)
+        window?.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
         field.requestFocus()
     }
 

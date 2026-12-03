@@ -13,7 +13,12 @@ import com.shomer.store.core.Verifier
 import com.shomer.store.PermissionsActivity
 
 /** The actions one app offers, as rows. Used by the app screen and the hold-OK menu. */
-class AppActions(private val activity: Activity, private val refresh: () -> Unit) {
+class AppActions(
+    private val activity: Activity,
+    /** When set, install progress shows on the app's own card (pkg, progress, line) instead of a dialog. */
+    private val onProgress: ((String, Int?, String?) -> Unit)? = null,
+    private val refresh: () -> Unit,
+) {
 
     private val policy = Policy(activity)
 
@@ -89,6 +94,30 @@ class AppActions(private val activity: Activity, private val refresh: () -> Unit
     }
 
     fun install(r: Release, label: String) {
+        val inline = onProgress
+        if (inline != null) {
+            val screen = activity as? ListScreen
+            screen?.keysBlocked = true
+            inline(r.packageName, -1, "Starting…")
+            Bg.run(activity, {
+                Updater.installRelease(activity, r) { n ->
+                    activity.runOnUiThread {
+                        val done = Formatter.formatShortFileSize(activity, n)
+                        when {
+                            r.size > 0 && n >= r.size -> inline(r.packageName, -1, "Installing…")
+                            r.size > 0 -> inline(r.packageName, (n * 100 / r.size).toInt(),
+                                "Downloading ${n * 100 / r.size}% · $done")
+                            else -> inline(r.packageName, -1, "Downloading $done")
+                        }
+                    }
+                }
+            }) { res ->
+                screen?.keysBlocked = false
+                inline(r.packageName, null, null)
+                finish(res, "$label ${r.versionName} installed")
+            }
+            return
+        }
         val busy = BusyDialog(activity, "Downloading $label ${r.versionName}…").also { it.show() }
         Bg.run(activity, {
             Updater.installRelease(activity, r) { n ->

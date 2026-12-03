@@ -2,8 +2,10 @@ package com.shomer.store.ui
 
 import android.app.Activity
 import android.os.Bundle
-import android.util.TypedValue
+import android.text.TextUtils
+import android.view.Gravity
 import android.view.KeyEvent
+import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -15,27 +17,45 @@ import com.shomer.store.dpad.DpadKeys
 import com.shomer.store.dpad.ListKeys
 
 /**
- * Base screen: a header line, one list, and a footer that names the soft keys.
- * Left soft key / Menu opens [onMenu]; Up/Down move one row; Left/Right go to [onLeftRight].
+ * Base screen: a title (with optional tab pills and a status line), one list of cards,
+ * and a footer naming the soft keys. Left soft key / Menu opens [onMenu]; Up/Down move
+ * one card; Left/Right go to [onLeftRight]. While [keysBlocked] every key is swallowed
+ * (an install in progress shows on its card instead of in a dialog).
  */
 abstract class ListScreen : Activity() {
 
     protected lateinit var header: TextView
+    protected lateinit var subheader: TextView
+    protected lateinit var tabBar: LinearLayout
     protected lateinit var footer: TextView
+    protected lateinit var footerHint: TextView
     protected lateinit var list: RecyclerView
     protected lateinit var adapter: RowAdapter
+    var keysBlocked = false
     private var menuDown = false
+
+    private fun d(v: Float) = Ui.dp(this, v)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val pad = dp(4)
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        header = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setTextColor(getColor(R.color.fg))
-            setBackgroundColor(getColor(R.color.header_bg))
-            setPadding(pad * 2, pad, pad * 2, pad)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(getColor(R.color.bg))
+        }
+        header = Ui.text(this, 17f, R.color.fg, bold = true).apply {
+            setPadding(d(12f), d(8f), d(12f), d(2f))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        tabBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(d(10f), d(4f), d(10f), d(2f))
+            visibility = View.GONE
+        }
+        subheader = Ui.text(this, 12f, R.color.warn).apply {
+            setPadding(d(12f), d(2f), d(12f), 0)
             maxLines = 2
+            visibility = View.GONE
         }
         adapter = RowAdapter(this)
         list = RecyclerView(this).apply {
@@ -43,22 +63,53 @@ abstract class ListScreen : Activity() {
             adapter = this@ListScreen.adapter
             itemAnimator = null
             descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+            clipToPadding = false
+            clipChildren = false
+            setPadding(0, d(4f), 0, d(4f))
         }
-        footer = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTextColor(getColor(R.color.dim))
-            setBackgroundColor(getColor(R.color.header_bg))
-            setPadding(pad * 2, pad, pad * 2, pad)
-            text = "Menu"
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(getColor(R.color.surface))
+            setPadding(d(10f), d(4f), d(10f), d(4f))
         }
+        footer = Ui.text(this, 12f, R.color.fg, bold = true).apply { text = "Menu" }
+        footerHint = Ui.text(this, 12f, R.color.dim).apply {
+            gravity = Gravity.END
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        bar.addView(footer)
+        bar.addView(footerHint, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = d(8f) })
         root.addView(header)
+        root.addView(tabBar)
+        root.addView(subheader)
         root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        root.addView(footer)
+        root.addView(bar)
         setContentView(root)
     }
 
-    private fun dp(v: Int): Int =
-        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+    /** Tab pills under the title: the selected one filled with the accent. */
+    protected fun setTabs(names: List<String>, selected: Int) {
+        tabBar.removeAllViews()
+        names.forEachIndexed { i, name ->
+            val on = i == selected
+            tabBar.addView(Ui.text(this, 12f, if (on) R.color.accent_fg else R.color.dim, bold = on).apply {
+                text = name
+                setPadding(d(10f), d(3f), d(10f), d(4f))
+                background = Ui.pill(this@ListScreen, getColor(if (on) R.color.accent else R.color.bg),
+                    if (on) null else getColor(R.color.chip))
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { marginEnd = d(4f) })
+        }
+        tabBar.visibility = View.VISIBLE
+    }
+
+    /** Status line under the title (offline, limited…); null hides it. */
+    protected fun setStatus(text: String?) {
+        subheader.text = text ?: ""
+        subheader.visibility = if (text.isNullOrEmpty()) View.GONE else View.VISIBLE
+    }
 
     /** Replace the rows and keep focus near [keepPosition] (or the first row). */
     protected fun showRows(rows: List<Row>, keepPosition: Int = focusedPosition()) {
@@ -81,6 +132,7 @@ abstract class ListScreen : Activity() {
     protected open fun onLeftRight(event: KeyEvent): Boolean = false
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (keysBlocked) return true
         if (ListKeys.step(list, currentFocus, event)) return true
         if (DpadKeys.isMenu(event.keyCode)) {
             // Open on key-up only after our own key-down, so a key that closed a dialog doesn't reopen it.
