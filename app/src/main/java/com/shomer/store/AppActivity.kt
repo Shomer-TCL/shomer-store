@@ -70,7 +70,7 @@ class AppActivity : ListScreen() {
             if (Config.isProtected(pkg, packageName)) flags += "Protected"
             if (policy.isHidden(pkg)) flags += "Hidden"
             if (!policy.isEnabled(pkg)) flags += "Disabled"
-            if (pkg.startsWith(Config.PACKAGE_PREFIX) && !Verifier.installedAllowed(this, pkg)) flags += "Wrong key"
+            if (!e.system && !Verifier.installedAllowed(this, pkg)) flags += "Wrong key"
             if (flags.isNotEmpty()) rows += Row("Status", flags.joinToString(", "))
         }
         e.releases?.let { r ->

@@ -5,7 +5,7 @@ The app store and installer for Shomer phones (TCL Flip 2, Android 11). Package 
 - Lists apps from [Shomer-TCL/releases](https://github.com/Shomer-TCL/releases) and the apps on the phone (icon or a generic one), with a menu toggle to show system apps.
 - Actions per app: install, update, choose version, uninstall, open, hide, disable/enable, force stop, clear data, clear cache, permissions (view/grant/revoke), app info (version, size).
 - Installs silently (no prompts) as a privileged system app and device owner.
-- Only installs `com.shomer.*` APKs signed with the allowed certificate. Refuses downgrades. "Install from file" (a D-pad file picker) follows the same rules.
+- Only installs APKs signed with the allowed certificate (any package name; the key decides). Refuses downgrades. "Install from file" (a D-pad file picker) follows the same rules.
 - Updates are optional, except: if any newer release of an installed app is marked `[force]`, the store installs the latest one silently.
 - Blocks every other way of installing apps. A guard removes anything that doesn't pass. A PIN-locked developer mode allows adb.
 - 100% D-pad: Up/Down to move, Left/Right to switch tabs, OK to open, hold OK for actions, left soft key for the menu, Back to go back.

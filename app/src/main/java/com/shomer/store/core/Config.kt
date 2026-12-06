@@ -7,8 +7,6 @@ import java.security.MessageDigest
 
 /** Build-time settings and the certificate every installable app must carry. */
 object Config {
-    const val PACKAGE_PREFIX = "com.shomer."
-
     val releasesRepo: String get() = BuildConfig.RELEASES_REPO
     val indexPubKey: String get() = BuildConfig.INDEX_PUBKEY.trim()
     val useIndex: Boolean get() = indexPubKey.isNotEmpty()

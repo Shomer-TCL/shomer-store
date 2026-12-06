@@ -15,7 +15,7 @@ import java.io.File
 
 /**
  * Local APK install: browse folders on the phone and SD card, pick an .apk. The same checks as
- * for downloaded releases apply (com.shomer.*, the allowed key, no downgrades).
+ * for downloaded releases apply (the allowed key, no downgrades).
  */
 class FilePickerActivity : ListScreen() {
 

@@ -24,8 +24,7 @@ object Releases {
     }
 
     fun group(all: List<Release>): List<AppReleases> =
-        all.filter { it.packageName.startsWith(Config.PACKAGE_PREFIX) }
-            .groupBy { it.packageName }
+        all.groupBy { it.packageName }
             .map { (pkg, list) ->
                 AppReleases(pkg, list.sortedWith { a, b -> compareReleases(b, a) })
             }
@@ -42,7 +41,6 @@ object Releases {
         if (dash <= 0 || dash == tag.length - 1) return null
         val pkg = tag.substring(0, dash)
         val ver = tag.substring(dash + 1)
-        if (!pkg.startsWith(Config.PACKAGE_PREFIX)) return null
         if (!pkg.matches(Regex("[A-Za-z0-9_.]+"))) return null
         return pkg to ver
     }

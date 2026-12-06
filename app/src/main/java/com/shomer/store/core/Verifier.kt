@@ -8,9 +8,9 @@ import java.io.File
 
 /**
  * Every APK, from the releases or from a local file, passes the same checks before install:
- * a valid signature by exactly one signer whose certificate is the allowed one, a package
- * name under com.shomer., the expected package (for releases), and a newer versionCode
- * than what is installed (no downgrades, no reinstall of the same version).
+ * a valid signature by exactly one signer whose certificate is the allowed one, the expected
+ * package (for releases), and a newer versionCode than what is installed (no downgrades, no
+ * reinstall of the same version). The package name itself is not limited: the key decides.
  */
 object Verifier {
 
@@ -45,7 +45,6 @@ object Verifier {
         val info: PackageInfo = pm.getPackageArchiveInfo(apk.path, 0)
             ?: throw Rejected("Could not read the APK's package")
         val pkg = info.packageName
-        if (!pkg.startsWith(Config.PACKAGE_PREFIX)) throw Rejected("$pkg is not a com.shomer app")
         if (expectedPackage != null && pkg != expectedPackage) {
             throw Rejected("APK is $pkg, but the release is for $expectedPackage")
         }
@@ -74,8 +73,7 @@ object Verifier {
         null
     }
 
-    /** True when an installed package passes the store's rules (com.shomer.* signed with the allowed cert). */
+    /** True when an installed package passes the store's rule (signed with the allowed cert). */
     fun installedAllowed(context: Context, pkg: String): Boolean =
-        pkg.startsWith(Config.PACKAGE_PREFIX) &&
-            context.packageManager.hasSigningCertificate(pkg, Config.allowedCertBytes(context), PackageManager.CERT_INPUT_SHA256)
+        context.packageManager.hasSigningCertificate(pkg, Config.allowedCertBytes(context), PackageManager.CERT_INPUT_SHA256)
 }

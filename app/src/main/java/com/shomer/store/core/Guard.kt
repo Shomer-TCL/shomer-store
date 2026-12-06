@@ -12,7 +12,7 @@ import java.util.concurrent.Executors
 
 /**
  * Removes any app that is not allowed: every non-system package other than the store must be
- * com.shomer.* signed with the allowed certificate. Runs on PACKAGE_ADDED/REPLACED and every
+ * signed with the allowed certificate. Runs on PACKAGE_ADDED/REPLACED and every
  * 10 minutes. A failing app is force-stopped and uninstalled; if the uninstall is refused it is
  * hidden and disabled instead. The sweep also puts the core apps back (unhidden, enabled, locked).
  */
@@ -48,7 +48,7 @@ object Guard {
         // Preinstalled system apps (including updated ones) belong to the ROM.
         if (ai.flags and ApplicationInfo.FLAG_SYSTEM != 0) return true
         if (Verifier.installedAllowed(context, pkg)) return true
-        Log.w(TAG, "removing $pkg: not an allowed Shomer app")
+        Log.w(TAG, "removing $pkg: not signed with the allowed key")
         remove(context, pkg)
         return false
     }
