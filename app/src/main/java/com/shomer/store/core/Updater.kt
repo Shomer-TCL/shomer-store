@@ -37,27 +37,19 @@ object Updater {
 
     /** Downloads, verifies and installs one release. Throws [Verifier.Rejected] or returns the outcome. */
     fun installRelease(context: Context, release: Release, onProgress: ((Long) -> Unit)? = null): Installer.Outcome {
-        val dir = File(context.cacheDir, "dl").apply { mkdirs() }
-        val apk = File(dir, "${release.packageName}.apk")
-        try {
+        return withStagedApk(File(context.cacheDir, "dl")) { apk ->
             val sha = Http.download(release.apkUrl, apk, onProgress)
             val checked = Verifier.check(context, apk, release.packageName, release.sha256, sha)
-            return Installer.install(context, apk, checked.packageName)
-        } finally {
-            apk.delete()
+            Installer.install(context, apk, checked.packageName)
         }
     }
 
     fun installLocal(context: Context, file: File): Installer.Outcome {
         // Copy first so the checked bytes are exactly the installed bytes.
-        val dir = File(context.cacheDir, "local").apply { mkdirs() }
-        val apk = File(dir, "local.apk")
-        try {
+        return withStagedApk(File(context.cacheDir, "local")) { apk ->
             file.inputStream().use { i -> apk.outputStream().use { o -> i.copyTo(o) } }
             val checked = Verifier.check(context, apk)
-            return Installer.install(context, apk, checked.packageName)
-        } finally {
-            apk.delete()
+            Installer.install(context, apk, checked.packageName)
         }
     }
 
