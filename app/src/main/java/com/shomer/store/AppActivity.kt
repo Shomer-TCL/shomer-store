@@ -11,6 +11,8 @@ import com.shomer.store.core.Entry
 import com.shomer.store.core.Policy
 import com.shomer.store.core.Verifier
 import com.shomer.store.ui.AppActions
+import com.shomer.store.ui.AppDetailLoad
+import com.shomer.store.ui.classifyAppDetail
 import com.shomer.store.ui.Bg
 import com.shomer.store.ui.ListScreen
 import com.shomer.store.ui.Row
@@ -37,16 +39,30 @@ class AppActivity : ListScreen() {
 
     private fun load() {
         Bg.run(this, { Catalog.entry(this, pkg)?.let { it to info(it) } }) { res ->
-            val pair = res.getOrNull()
-            if (pair == null) {
-                header.text = pkg
-                showRows(listOf(Row("Not installed and not in the releases")), 0)
-            } else {
-                val (e, infoRows) = pair
-                header.text = e.label
-                showRows(infoRows + actions.rows(e))
+            when (val details = classifyAppDetail(res)) {
+                AppDetailLoad.Missing -> {
+                    header.text = pkg
+                    showRows(listOf(Row("Not installed and not in the releases")), 0)
+                }
+                AppDetailLoad.Failed -> {
+                    header.text = pkg
+                    showRows(
+                        listOf(Row("Could not load app details", "OK to retry", onClick = ::retryLoad)),
+                        0,
+                    )
+                }
+                is AppDetailLoad.Found -> {
+                    val (e, infoRows) = details.value
+                    header.text = e.label
+                    showRows(infoRows + actions.rows(e))
+                }
             }
         }
+    }
+
+    private fun retryLoad() {
+        showRows(listOf(Row("Loading app details…")), 0)
+        load()
     }
 
     /** Install progress on the app's card at the top. */
