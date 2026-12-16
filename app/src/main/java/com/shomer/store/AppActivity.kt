@@ -23,6 +23,7 @@ class AppActivity : ListScreen() {
 
     private lateinit var pkg: String
     private lateinit var actions: AppActions
+    private var loadGeneration = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,7 +39,9 @@ class AppActivity : ListScreen() {
     }
 
     private fun load() {
+        val generation = ++loadGeneration
         Bg.run(this, { Catalog.entry(this, pkg)?.let { it to info(it) } }) { res ->
+            if (generation != loadGeneration) return@run
             when (val details = classifyAppDetail(res)) {
                 AppDetailLoad.Missing -> {
                     header.text = pkg

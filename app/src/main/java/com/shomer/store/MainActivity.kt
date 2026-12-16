@@ -27,6 +27,8 @@ class MainActivity : ListScreen() {
     private var tab = 0
     private var entries: List<Entry> = emptyList()
     private var loading = false
+    private var pendingReload: Boolean? = null
+    private var catalogBuildFailed = false
     private lateinit var actions: AppActions
 
     private val prefs by lazy { getSharedPreferences("store", Context.MODE_PRIVATE) }
@@ -49,7 +51,11 @@ class MainActivity : ListScreen() {
     }
 
     private fun reload(network: Boolean) {
-        if (loading) return
+        if (loading) {
+            // A later filter/refresh request must run against the latest preferences.
+            pendingReload = network || pendingReload == true
+            return
+        }
         loading = true
         drawHeader(if (network) "Checking for apps…" else null)
         val sys = showSystem
@@ -58,9 +64,13 @@ class MainActivity : ListScreen() {
             Catalog.build(this, sys)
         }) { res ->
             loading = false
-            entries = res.getOrDefault(emptyList())
+            catalogBuildFailed = res.isFailure
+            res.getOrNull()?.let { entries = it }
             drawHeader(null)
             drawList()
+            val followUp = pendingReload
+            pendingReload = null
+            if (followUp != null) reload(network = followUp)
         }
     }
 
@@ -76,6 +86,7 @@ class MainActivity : ListScreen() {
     private fun drawHeader(status: String?) {
         setTabs(tabs, tab)
         val note = status
+            ?: if (catalogBuildFailed) "Could not load apps" else null
             ?: Catalog.releasesError?.let { "Offline: $it" }
             ?: if (!Policy(this).isDeviceOwner) "Not device owner: limited" else null
             ?: if (DevMode.isOn(this)) "Developer mode ON" else null
@@ -91,6 +102,10 @@ class MainActivity : ListScreen() {
     private fun drawList(keep: Int = focusedPosition()) {
         val rows = visible().map { e -> rowFor(e) }
         if (rows.isEmpty()) {
+            if (!loading && catalogBuildFailed) {
+                showRows(listOf(Row("Could not load apps", "OK to retry", onClick = { reload(network = false) })), 0)
+                return
+            }
             val msg = when {
                 loading -> "Loading…"
                 tab == 1 -> "No updates"

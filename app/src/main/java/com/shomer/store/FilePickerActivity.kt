@@ -43,7 +43,8 @@ class FilePickerActivity : ListScreen() {
             return
         }
         header.text = d.path
-        val items = (d.listFiles() ?: emptyArray())
+        val listed = d.listFiles()
+        val items = (listed ?: emptyArray())
             .filter { !it.name.startsWith(".") && (it.isDirectory || it.name.endsWith(".apk", true)) }
             .sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
         val rows = mutableListOf(Row("..", "Up", onClick = { up() }))
@@ -51,7 +52,7 @@ class FilePickerActivity : ListScreen() {
             if (f.isDirectory) Row("${f.name}/", onClick = { show(f) })
             else Row(f.name, Formatter.formatShortFileSize(this, f.length()), onClick = { pick(f) })
         }
-        if (items.isEmpty()) rows += Row(if (d.canRead()) "No APK files here" else "Can't read this folder")
+        if (items.isEmpty()) rows += Row(if (listed == null) "Can't read this folder" else "No APK files here")
         showRows(rows, 0)
     }
 
