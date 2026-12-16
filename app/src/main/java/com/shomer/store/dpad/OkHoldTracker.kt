@@ -12,7 +12,17 @@ import android.view.KeyEvent
  */
 class OkHoldTracker {
 
-    private var downSeen = false
+    private var press: KeyEvent? = null
+
+    fun cancel() {
+        press = null
+        okHeld = false
+        holdHandled = false
+    }
+
+    private fun matches(event: KeyEvent): Boolean = press?.let {
+        it.keyCode == event.keyCode && it.deviceId == event.deviceId && it.downTime == event.downTime
+    } == true
     private var okHeld = false
     private var holdHandled = false
 
@@ -25,22 +35,20 @@ class OkHoldTracker {
         when (event.action) {
             KeyEvent.ACTION_DOWN -> {
                 if (event.repeatCount == 0) {
-                    downSeen = true
+                    press = KeyEvent(event)
                     okHeld = false
                     holdHandled = false
-                } else if (downSeen && !okHeld) {
+                } else if (matches(event) && !okHeld) {
                     okHeld = true
                     holdHandled = onHold?.invoke() ?: false
                 }
                 return true
             }
             KeyEvent.ACTION_UP -> {
-                val wasDown = downSeen
+                if (!matches(event)) return true
                 val swallow = okHeld && holdHandled
-                downSeen = false
-                okHeld = false
-                holdHandled = false
-                if (wasDown && !swallow && !event.isCanceled) onClick()
+                cancel()
+                if (!swallow && !event.isCanceled) onClick()
                 return true
             }
             else -> return false

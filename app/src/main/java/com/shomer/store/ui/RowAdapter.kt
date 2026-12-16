@@ -23,7 +23,6 @@ class RowAdapter(private val context: Context, private val compact: Boolean = fa
     RecyclerView.Adapter<RowAdapter.Holder>() {
 
     private var rows: List<Row> = emptyList()
-    private val ok = OkHoldTracker()
 
     fun submit(newRows: List<Row>) {
         rows = newRows
@@ -45,10 +44,14 @@ class RowAdapter(private val context: Context, private val compact: Boolean = fa
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder = Holder(build())
 
     override fun onBindViewHolder(holder: Holder, position: Int, payloads: MutableList<Any>) {
-        if (payloads.isNotEmpty()) bindText(holder, rows[position]) else onBindViewHolder(holder, position)
+        if (payloads.isNotEmpty()) {
+            holder.ok.cancel()
+            bindText(holder, rows[position])
+        } else onBindViewHolder(holder, position)
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
+        holder.ok.cancel()
         val row = rows[position]
         bindText(holder, row)
         if (row.icon != null) {
@@ -61,7 +64,7 @@ class RowAdapter(private val context: Context, private val compact: Boolean = fa
         holder.itemView.setOnKeyListener { _, _, event ->
             if (!DpadKeys.isOk(event.keyCode)) return@setOnKeyListener false
             val current = rows.getOrNull(holder.bindingAdapterPosition) ?: return@setOnKeyListener true
-            ok.onOkKey(
+            holder.ok.onOkKey(
                 event,
                 onClick = { current.onClick?.invoke() },
                 onHold = current.onHold?.let { hold -> { hold(); true } },
@@ -155,6 +158,7 @@ class RowAdapter(private val context: Context, private val compact: Boolean = fa
     }
 
     inner class Holder(view: View) : RecyclerView.ViewHolder(view) {
+        val ok = OkHoldTracker()
         val icon: ImageView = view.findViewById(R.id.row_icon)
         val title: TextView = view.findViewById(R.id.row_title)
         val subtitle: TextView = view.findViewById(R.id.row_subtitle)
@@ -162,7 +166,10 @@ class RowAdapter(private val context: Context, private val compact: Boolean = fa
         val progress: ProgressBar = view.findViewById(R.id.row_progress)
 
         init {
-            view.setOnFocusChangeListener { _, has -> paint(this, has) }
+            view.setOnFocusChangeListener { _, has ->
+                if (!has) ok.cancel()
+                paint(this, has)
+            }
         }
     }
 
