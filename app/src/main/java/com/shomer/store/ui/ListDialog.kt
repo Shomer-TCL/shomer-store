@@ -12,6 +12,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.shomer.store.R
 import com.shomer.store.dpad.DpadKeys
 import com.shomer.store.dpad.ListKeys
+import com.shomer.store.dpad.OkHoldTracker
 
 /**
  * A key-driven list dialog used for menus and confirmations. Picking a row closes the
@@ -21,6 +22,7 @@ class ListDialog(context: Context, private val heading: String?, private val row
     Dialog(context, R.style.StoreDialog) {
 
     private lateinit var list: RecyclerView
+    private val dismissPress = OkHoldTracker()
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,11 +62,15 @@ class ListDialog(context: Context, private val heading: String?, private val row
         ListKeys.focusFirst(list)
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) dismissPress.cancel()
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (ListKeys.step(list, currentFocus, event)) return true
         if (DpadKeys.isMenu(event.keyCode)) {
-            if (event.action == KeyEvent.ACTION_UP) dismiss()
-            return true
+            return dismissPress.onOkKey(event, onClick = ::dismiss, onHold = null)
         }
         return super.dispatchKeyEvent(event)
     }

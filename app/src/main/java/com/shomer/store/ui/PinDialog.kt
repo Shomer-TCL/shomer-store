@@ -11,12 +11,14 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.shomer.store.R
 import com.shomer.store.dpad.DpadKeys
+import com.shomer.store.dpad.OkHoldTracker
 
 /** Number entry for the developer PIN. OK (or the keypad's Enter) submits; Back cancels. */
 class PinDialog(context: Context, private val heading: String, private val onPin: (String) -> Unit) :
     Dialog(context, R.style.StoreDialog) {
 
     private lateinit var field: EditText
+    private val submitPress = OkHoldTracker()
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
@@ -40,7 +42,12 @@ class PinDialog(context: Context, private val heading: String, private val onPin
             }
             setPadding(d(8f), d(8f), d(8f), d(8f))
             setSingleLine()
-            setOnEditorActionListener { _, _, _ -> submit(); true }
+            setOnEditorActionListener { _, action, event ->
+                if (event == null && action == EditorInfo.IME_ACTION_DONE) {
+                    submit()
+                    true
+                } else false
+            }
         }
         root.addView(field, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT,
             android.view.ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = d(10f); bottomMargin = d(8f) })
@@ -60,10 +67,14 @@ class PinDialog(context: Context, private val heading: String, private val onPin
         onPin(pin)
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) submitPress.cancel()
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (DpadKeys.isOk(event.keyCode)) {
-            if (event.action == KeyEvent.ACTION_UP) submit()
-            return true
+            return submitPress.onOkKey(event, onClick = ::submit, onHold = null)
         }
         return super.dispatchKeyEvent(event)
     }
