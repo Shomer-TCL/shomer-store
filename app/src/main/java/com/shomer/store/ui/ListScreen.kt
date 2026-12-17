@@ -147,8 +147,8 @@ abstract class ListScreen : Activity() {
         if (DpadKeys.isMenu(event.keyCode)) {
             // Open on key-up only after our own key-down, so a key that closed a dialog doesn't reopen it.
             when (event.action) {
-                KeyEvent.ACTION_DOWN -> menuPress.down(event.keyCode, event.downTime, event.repeatCount)
-                KeyEvent.ACTION_UP -> if (menuPress.up(event.keyCode, event.downTime, event.isCanceled)) onMenu()
+                KeyEvent.ACTION_DOWN -> menuPress.down(event.keyCode, event.deviceId, event.downTime, event.repeatCount)
+                KeyEvent.ACTION_UP -> if (menuPress.up(event.keyCode, event.deviceId, event.downTime, event.isCanceled)) onMenu()
             }
             return true
         }
