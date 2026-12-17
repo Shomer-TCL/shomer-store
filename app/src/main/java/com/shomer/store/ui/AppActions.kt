@@ -23,6 +23,7 @@ class AppActions(
 
     private val policy = Policy(activity)
     private var installPending = false
+    private var uninstallPending = false
 
     private fun screenOpen(): Boolean = !activity.isFinishing && !activity.isDestroyed
 
@@ -143,8 +144,11 @@ class AppActions(
     }
 
     private fun uninstall(e: Entry) {
+        if (uninstallPending || !screenOpen()) return
+        uninstallPending = true
         val busy = BusyDialog(activity, "Removing ${e.label}…").also { it.show() }
         Bg.run(activity, { Installer.uninstall(activity, e.packageName) }) { res ->
+            uninstallPending = false
             busy.dismiss()
             finish(res, "${e.label} removed")
         }
