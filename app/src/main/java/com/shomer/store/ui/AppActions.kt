@@ -1,6 +1,7 @@
 package com.shomer.store.ui
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.text.format.Formatter
 import com.shomer.store.core.Config
@@ -165,7 +166,21 @@ class AppActions(
     }
 
     private fun open(pkg: String) {
-        activity.packageManager.getLaunchIntentForPackage(pkg)?.let { activity.startActivity(it) }
+        if (!screenOpen()) return
+        try {
+            val intent = activity.packageManager.getLaunchIntentForPackage(pkg)
+            if (intent == null) {
+                message("Can't open app", "This app is no longer available to open.")
+                refresh()
+                return
+            }
+            activity.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            message("Can't open app", "This app is no longer available to open.")
+            refresh()
+        } catch (_: SecurityException) {
+            message("Can't open app", "Android did not allow this app to open.")
+        }
     }
 
     private fun report(ok: Boolean, okText: String) {
