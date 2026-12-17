@@ -19,13 +19,29 @@ import java.io.File
  */
 class FilePickerActivity : ListScreen() {
 
+    private companion object {
+        const val STATE_FOLDER = "picker.folder"
+        const val STATE_FOCUSED_PATH = "picker.focusedPath"
+    }
+
     private var dir: File? = null
+    private var displayedPaths: List<String?> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         footer.text = "Back: up"; footerHint.text = "OK: open / install"
         val download = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        show(if (download.isDirectory) download else Environment.getExternalStorageDirectory())
+        val initial = if (download.isDirectory) download else Environment.getExternalStorageDirectory()
+        val restored = if (savedInstanceState?.containsKey(STATE_FOLDER) == true) {
+            savedInstanceState.getString(STATE_FOLDER)?.let { File(it) }
+        } else initial
+        show(restored, savedInstanceState?.getString(STATE_FOCUSED_PATH))
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_FOLDER, dir?.path)
+        outState.putString(STATE_FOCUSED_PATH, displayedPaths.getOrNull(focusedPosition()))
     }
 
     private fun roots(): List<File> {
@@ -35,11 +51,13 @@ class FilePickerActivity : ListScreen() {
         return list
     }
 
-    private fun show(d: File?) {
+    private fun show(d: File?, focusedPath: String? = null) {
         dir = d
         if (d == null) {
             header.text = "Storage"
-            showRows(roots().map { r -> Row(r.path, onClick = { show(r) }) }, 0)
+            val available = roots()
+            displayedPaths = available.map { it.path }
+            showRows(available.map { r -> Row(r.path, onClick = { show(r) }) }, restorePosition(focusedPath))
             return
         }
         header.text = d.path
@@ -53,8 +71,12 @@ class FilePickerActivity : ListScreen() {
             else Row(f.name, Formatter.formatShortFileSize(this, f.length()), onClick = { pick(f) })
         }
         if (items.isEmpty()) rows += Row(if (listed == null) "Can't read this folder" else "No APK files here")
-        showRows(rows, 0)
+        displayedPaths = listOf(null) + items.map { it.path }
+        showRows(rows, restorePosition(focusedPath))
     }
+
+    private fun restorePosition(path: String?): Int =
+        if (path == null) 0 else displayedPaths.indexOf(path).coerceAtLeast(0)
 
     private fun up() {
         val d = dir ?: return finish()
