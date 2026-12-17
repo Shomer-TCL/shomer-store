@@ -26,6 +26,7 @@ class FilePickerActivity : ListScreen() {
 
     private var dir: File? = null
     private var displayedPaths: List<String?> = emptyList()
+    private var installing = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -81,13 +82,17 @@ class FilePickerActivity : ListScreen() {
     private fun up() {
         val d = dir ?: return finish()
         val isRoot = roots().any { it.path == d.path }
-        show(if (isRoot) null else d.parentFile)
+        show(if (isRoot) null else d.parentFile, focusedPath = d.path)
     }
 
     private fun pick(f: File) {
+        if (installing || isFinishing || isDestroyed) return
         ListDialog.confirm(this, "Install ${f.name}?", "Install") {
+            if (installing || isFinishing || isDestroyed) return@confirm
+            installing = true
             val busy = BusyDialog(this, "Checking ${f.name}…").also { it.show() }
             Bg.run(this, { Updater.installLocal(this, f) }) { res ->
+                installing = false
                 busy.dismiss()
                 val err = res.exceptionOrNull()
                 val text = when {
