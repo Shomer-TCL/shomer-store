@@ -36,6 +36,8 @@ class MainActivity : ListScreen() {
     private var loading = false
     private var pendingReload: Boolean? = null
     private var catalogBuildFailed = false
+    private data class InstallProgress(val value: Int, val line: String?)
+    private val progressByPackage = mutableMapOf<String, InstallProgress>()
     private lateinit var actions: AppActions
 
     private val prefs by lazy { getSharedPreferences("store", Context.MODE_PRIVATE) }
@@ -91,11 +93,11 @@ class MainActivity : ListScreen() {
 
     /** Live install progress on the app's own card; null progress puts the card back. */
     private fun showProgress(pkg: String, progress: Int?, line: String?) {
+        if (progress == null) progressByPackage.remove(pkg)
+        else progressByPackage[pkg] = InstallProgress(progress, line)
         val shown = visible()
         val i = shown.indexOfFirst { it.packageName == pkg }
-        if (i < 0) return
-        val base = rowFor(shown[i])
-        adapter.update(i, if (progress == null) base else base.copy(subtitle = line, progress = progress, badge = null))
+        if (i >= 0) adapter.update(i, rowFor(shown[i]))
     }
 
     private fun drawHeader(status: String?) {
@@ -151,9 +153,11 @@ class MainActivity : ListScreen() {
                 !e.installed -> "New"
                 else -> "Installed"
             }
-            return Row(e.label, sub, e.icon, badge,
+            val base = Row(e.label, sub, e.icon, badge,
                 onHold = { ListDialog(this, e.label, actions.rows(e)).show() },
                 onClick = { open(e) })
+        val progress = progressByPackage[e.packageName] ?: return base
+        return base.copy(subtitle = progress.line, progress = progress.value, badge = null)
     }
 
     private fun open(e: Entry) {
