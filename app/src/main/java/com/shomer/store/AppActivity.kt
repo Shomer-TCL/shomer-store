@@ -24,6 +24,7 @@ class AppActivity : ListScreen() {
     private lateinit var pkg: String
     private lateinit var actions: AppActions
     private var loadGeneration = 0L
+    private var installProgress: Pair<Int, String?>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -57,7 +58,9 @@ class AppActivity : ListScreen() {
                 is AppDetailLoad.Found -> {
                     val (e, infoRows) = details.value
                     header.text = e.label
-                    showRows(infoRows + actions.rows(e))
+                    showRows(infoRows.mapIndexed { index, row ->
+                        if (index == 0) withInstallProgress(row) else row
+                    } + actions.rows(e))
                 }
             }
         }
@@ -70,9 +73,16 @@ class AppActivity : ListScreen() {
 
     /** Install progress on the app's card at the top. */
     private fun showProgress(progress: Int?, line: String?) {
+        installProgress = progress?.let { it to line }
         val top = adapter.rowAt(0) ?: return
-        adapter.update(0, if (progress == null) top.copy(subtitle = pkg, progress = null)
-            else top.copy(subtitle = line, progress = progress))
+        if (top.subtitle != pkg && top.progress == null) return
+        adapter.update(0, withInstallProgress(top))
+    }
+
+    private fun withInstallProgress(row: Row): Row {
+        val active = installProgress
+        return if (active == null) row.copy(subtitle = pkg, progress = null)
+        else row.copy(subtitle = active.second, progress = active.first)
     }
 
     /** Detail lines (run off the main thread: sizes take a moment). */
