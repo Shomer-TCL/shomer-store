@@ -9,6 +9,7 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Silent install and uninstall through PackageInstaller (the store holds INSTALL_PACKAGES and
@@ -23,6 +24,8 @@ object Installer {
     private class Waiter { val latch = CountDownLatch(1); @Volatile var outcome = Outcome(false, "No answer") }
 
     private val waiters = ConcurrentHashMap<Int, Waiter>()
+    // Allocate per request, not per package: simultaneous removals must never share a callback.
+    private val nextRemovalId = AtomicInteger(0x40000000)
     private val restrictionLock = Any()
     private var openSessions = 0
 
@@ -80,15 +83,18 @@ object Installer {
     }
 
     fun uninstall(context: Context, packageName: String): Outcome {
-        val id = (packageName.hashCode() and 0x3fffffff) or 0x40000000
-        val waiter = Waiter().also { waiters[id] = it }
+        val waiter = Waiter()
+        var id: Int
+        do {
+            id = nextRemovalId.getAndUpdate { if (it == Int.MAX_VALUE) 0x40000000 else it + 1 }
+        } while (waiters.putIfAbsent(id, waiter) != null)
         return try {
             context.packageManager.packageInstaller.uninstall(packageName, resultSender(context, id))
             if (!waiter.latch.await(2, TimeUnit.MINUTES)) Outcome(false, "Uninstall timed out") else waiter.outcome
         } catch (e: Exception) {
             Outcome(false, e.message ?: e.javaClass.simpleName)
         } finally {
-            waiters.remove(id)
+            waiters.remove(id, waiter)
         }
     }
 
