@@ -78,13 +78,20 @@ class AppActions(
             })
             out += Row("Clear data", onClick = {
                 ListDialog.confirm(activity, "Delete all data of ${e.label}?", "Clear data") {
-                    policy.clearData(e.packageName) { ok -> activity.runOnUiThread {
-                        if (screenOpen()) { report(ok, "Data cleared"); refresh() }
+                    policy.clearData(e.packageName) { result -> activity.runOnUiThread {
+                        if (screenOpen()) {
+                            when (result) {
+                                Policy.ClearDataResult.CLEARED -> report(true, "Data cleared")
+                                Policy.ClearDataResult.REQUESTED -> report(true, "Data clear requested")
+                                Policy.ClearDataResult.FAILED -> report(false, "")
+                            }
+                            refresh()
+                        }
                     } }
                 }
             })
         }
-        out += Row("Clear cache", onClick = { report(policy.clearCache(e.packageName), "Cache cleared"); refresh() })
+        out += Row("Clear cache", onClick = { report(policy.clearCache(e.packageName), "Cache clear requested"); refresh() })
         out += Row("Permissions", onClick = {
             activity.startActivity(Intent(activity, PermissionsActivity::class.java).putExtra("pkg", e.packageName))
         })

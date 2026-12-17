@@ -1,5 +1,6 @@
 package com.shomer.store.core
 
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -15,9 +16,17 @@ class SessionResultReceiver : BroadcastReceiver() {
             @Suppress("DEPRECATION")
             val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
             if (confirm != null) {
-                context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                return
+                try {
+                    context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    return
+                } catch (_: ActivityNotFoundException) {
+                    // This ROM may not expose the system confirmation activity.
+                } catch (_: SecurityException) {
+                    // Android may refuse to launch confirmation from the receiver.
+                }
             }
+            Installer.deliver(id, PackageInstaller.STATUS_FAILURE, "Could not open Android's confirmation")
+            return
         }
         Installer.deliver(id, status, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
     }

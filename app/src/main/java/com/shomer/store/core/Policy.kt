@@ -105,11 +105,15 @@ class Policy(private val context: Context) {
         true
     }.getOrElse { Log.w(TAG, "forceStop $pkg", it); false }
 
-    /** Clears data; [done] gets true on success. */
-    fun clearData(pkg: String, done: (Boolean) -> Unit) {
+    enum class ClearDataResult { CLEARED, REQUESTED, FAILED }
+
+    /** Reports completion when Android supplies it, otherwise only request submission. */
+    fun clearData(pkg: String, done: (ClearDataResult) -> Unit) {
         if (isDeviceOwner && android.os.Build.VERSION.SDK_INT >= 28) {
             val ok = runCatching {
-                dpm.clearApplicationUserData(admin, pkg, context.mainExecutor) { _, success -> done(success) }
+                dpm.clearApplicationUserData(admin, pkg, context.mainExecutor) { _, success ->
+                    done(if (success) ClearDataResult.CLEARED else ClearDataResult.FAILED)
+                }
             }.isSuccess
             if (ok) return
         }
@@ -117,14 +121,15 @@ class Policy(private val context: Context) {
         done(runCatching {
             val m = pm.javaClass.getMethod("clearApplicationUserData", String::class.java,
                 Class.forName("android.content.pm.IPackageDataObserver"))
-            m.invoke(pm, pkg, null); true
-        }.getOrElse { Log.w(TAG, "clearData $pkg", it); false })
+            if (m.invoke(pm, pkg, null) == false) ClearDataResult.FAILED else ClearDataResult.REQUESTED
+        }.getOrElse { Log.w(TAG, "clearData $pkg", it); ClearDataResult.FAILED })
     }
 
+    /** Returns whether the request was submitted; this API call has no completion observer. */
     fun clearCache(pkg: String): Boolean = runCatching {
         val m = pm.javaClass.getMethod("deleteApplicationCacheFiles", String::class.java,
             Class.forName("android.content.pm.IPackageDataObserver"))
-        m.invoke(pm, pkg, null); true
+        m.invoke(pm, pkg, null) != false
     }.getOrElse { Log.w(TAG, "clearCache $pkg", it); false }
 
     /** Grants or revokes a runtime permission; returns true on success. */
