@@ -19,6 +19,7 @@ class PinDialog(context: Context, private val heading: String, private val onPin
 
     private lateinit var field: EditText
     private val submitPress = OkHoldTracker()
+    private var submitted = false
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,11 +59,14 @@ class PinDialog(context: Context, private val heading: String, private val onPin
     }
 
     private fun submit() {
+        if (!isShowing || submitted) return
         val pin = field.text.toString()
         if (pin.length < 4) {
             field.error = "At least 4 digits"
             return
         }
+        submitted = true
+        submitPress.cancel()
         dismiss()
         onPin(pin)
     }

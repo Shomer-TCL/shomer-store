@@ -23,6 +23,7 @@ class ListDialog(context: Context, private val heading: String?, private val row
 
     private lateinit var list: RecyclerView
     private val dismissPress = OkHoldTracker()
+    private var actionAccepted = false
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,7 +42,7 @@ class ListDialog(context: Context, private val heading: String?, private val row
         val adapter = RowAdapter(context, compact = true)
         adapter.submit(rows.map { row ->
             row.copy(
-                onClick = row.onClick?.let { action -> { dismiss(); action() } },
+                onClick = row.onClick?.let { action -> { activate(action) } },
                 onHold = null,
             )
         })
@@ -60,6 +61,14 @@ class ListDialog(context: Context, private val heading: String?, private val row
         setContentView(root)
         window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         ListKeys.focusFirst(list)
+    }
+
+    private fun activate(action: () -> Unit) {
+        if (!isShowing || actionAccepted) return
+        actionAccepted = true
+        dismissPress.cancel()
+        dismiss()
+        action()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
