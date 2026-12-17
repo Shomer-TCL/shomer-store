@@ -113,8 +113,11 @@ class AppActivity : ListScreen() {
         try {
             val ssm = getSystemService(StorageStatsManager::class.java)
             val s = ssm.queryStatsForPackage(StorageManager.UUID_DEFAULT, pkg, Process.myUserHandle())
-            val total = s.appBytes + s.dataBytes + s.cacheBytes
-            return "${fmt(total)} (app ${fmt(s.appBytes)}, data ${fmt(s.dataBytes)}, cache ${fmt(s.cacheBytes)})"
+            // Android already includes cache in dataBytes. Show three disjoint components.
+            val cache = s.cacheBytes.coerceIn(0L, s.dataBytes)
+            val data = s.dataBytes - cache
+            val total = s.appBytes + s.dataBytes
+            return "${fmt(total)} (app ${fmt(s.appBytes)}, data ${fmt(data)}, cache ${fmt(cache)})"
         } catch (e: Exception) {
             // Without PACKAGE_USAGE_STATS only the APK size is known.
             val path = Verifier.installedInfo(this, pkg)?.applicationInfo?.sourceDir ?: return null
