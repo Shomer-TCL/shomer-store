@@ -6,29 +6,60 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import java.util.concurrent.Executors
 
 /** Checks the releases every 3 hours (and once after boot) and applies forced updates. */
 class UpdateJobService : JobService() {
-    @Volatile private var thread: Thread? = null
+    private class Run(val params: JobParameters) {
+        @Volatile var stopped = false
+    }
+
+    // JobService callbacks and finish ownership are confined to the main thread.
+    private val main = Handler(Looper.getMainLooper())
+    private val runs = mutableMapOf<Int, Run>()
 
     override fun onStartJob(params: JobParameters): Boolean {
-        thread = Thread {
+        val run = Run(params)
+        runs.put(params.jobId, run)?.stopped = true
+        worker.execute {
             var retry = false
             try {
-                Log.i("ShomerUpdater", Updater.runForced(applicationContext))
+                if (!run.stopped) {
+                    val summary = Updater.runForced(applicationContext) { run.stopped }
+                    if (!run.stopped) Log.i("ShomerUpdater", summary)
+                }
             } catch (e: Exception) {
-                Log.w("ShomerUpdater", "update check failed", e)
+                if (!run.stopped) Log.w("ShomerUpdater", "update check failed", e)
                 retry = params.jobId == ONCE_ID
             }
-            jobFinished(params, retry)
-        }.also { it.start() }
+            main.post {
+                if (runs[params.jobId] === run) {
+                    runs.remove(params.jobId)
+                    jobFinished(run.params, retry)
+                }
+            }
+        }
         return true
     }
 
-    override fun onStopJob(params: JobParameters): Boolean = true
+    override fun onStopJob(params: JobParameters): Boolean {
+        runs.remove(params.jobId)?.stopped = true
+        return true
+    }
+
+    override fun onDestroy() {
+        runs.values.forEach { it.stopped = true }
+        runs.clear()
+        super.onDestroy()
+    }
 
     companion object {
+        // Serialize forced jobs, including across service recreation. Never interrupt an
+        // admitted install: its PackageInstaller session may already have been committed.
+        private val worker = Executors.newSingleThreadExecutor()
         private const val PERIODIC_ID = 3001
         private const val ONCE_ID = 3002
         private const val PERIOD_MS = 3 * 60 * 60 * 1000L

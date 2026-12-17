@@ -54,14 +54,16 @@ object Updater {
     }
 
     /** Background run: fetch releases and apply forced updates silently. Returns a short summary. */
-    fun runForced(context: Context): String {
+    fun runForced(context: Context, shouldStop: () -> Boolean = { false }): String {
         val all = Releases.fetch()
         val summary = RequiredUpdateSummary()
         // The store last, so its own restart doesn't cut other updates short.
         val ordered = all.sortedBy { it.packageName == context.packageName }
         for (apps in ordered) {
+            if (shouldStop()) return summary.display()
             val s = state(context, apps)
             if (!s.forced) continue
+            if (shouldStop()) return summary.display()
             try {
                 val out = installRelease(context, apps.latest)
                 Log.i(TAG, "forced ${apps.packageName} -> ${apps.latest.versionName}: ${out.message}")
@@ -72,6 +74,7 @@ object Updater {
             }
         }
         val result = summary.display()
+        if (shouldStop()) return result
         context.getSharedPreferences("store", Context.MODE_PRIVATE).edit()
             .putLong("lastCheck", System.currentTimeMillis())
             .putString("lastForced", result)
