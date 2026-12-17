@@ -15,6 +15,7 @@ class PermissionsActivity : ListScreen() {
 
     private lateinit var pkg: String
     private var permissionActionPending = false
+    private var loadingPermissions = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -24,7 +25,11 @@ class PermissionsActivity : ListScreen() {
     }
 
     private fun load() {
+        if (loadingPermissions || isFinishing || isDestroyed) return
+        loadingPermissions = true
+        keysBlocked = true
         Bg.run(this, { build() }) { res ->
+            loadingPermissions = false
             permissionActionPending = false
             keysBlocked = false
             res.fold(onSuccess = { (label, rows) ->
@@ -58,7 +63,7 @@ class PermissionsActivity : ListScreen() {
     }
 
     private fun toggle(perm: String, grant: Boolean) {
-        if (permissionActionPending) return
+        if (permissionActionPending || loadingPermissions || isFinishing || isDestroyed) return
         permissionActionPending = true
         keysBlocked = true
         Bg.run(this, { Policy(this).setPermission(pkg, perm, grant) }) { res ->
