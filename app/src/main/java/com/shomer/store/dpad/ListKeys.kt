@@ -22,6 +22,7 @@ object ListKeys {
         if (count == 0) return false
         if (event.action == KeyEvent.ACTION_UP) return true
         if (event.action != KeyEvent.ACTION_DOWN) return false
+        if (event.repeatCount != 0) return true
 
         val row = focused?.let { rv.findContainingItemView(it) }
         val current = if (row != null) rv.getChildAdapterPosition(row) else RecyclerView.NO_POSITION

@@ -14,6 +14,7 @@ import com.shomer.store.ui.toastShort
 class PermissionsActivity : ListScreen() {
 
     private lateinit var pkg: String
+    private var permissionActionPending = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -24,6 +25,8 @@ class PermissionsActivity : ListScreen() {
 
     private fun load() {
         Bg.run(this, { build() }) { res ->
+            permissionActionPending = false
+            keysBlocked = false
             res.fold(onSuccess = { (label, rows) ->
                 header.text = "Permissions: $label"
                 showRows(rows.ifEmpty { listOf(Row("No permissions")) })
@@ -55,6 +58,9 @@ class PermissionsActivity : ListScreen() {
     }
 
     private fun toggle(perm: String, grant: Boolean) {
+        if (permissionActionPending) return
+        permissionActionPending = true
+        keysBlocked = true
         Bg.run(this, { Policy(this).setPermission(pkg, perm, grant) }) { res ->
             toastShort(if (res.getOrDefault(false)) (if (grant) "Allowed" else "Revoked") else "The phone refused this")
             load()
