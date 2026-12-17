@@ -21,6 +21,9 @@ class AppActions(
 ) {
 
     private val policy = Policy(activity)
+    private var installPending = false
+
+    private fun screenOpen(): Boolean = !activity.isFinishing && !activity.isDestroyed
 
     fun rows(e: Entry): List<Row> {
         val out = mutableListOf<Row>()
@@ -73,7 +76,9 @@ class AppActions(
             })
             out += Row("Clear data", onClick = {
                 ListDialog.confirm(activity, "Delete all data of ${e.label}?", "Clear data") {
-                    policy.clearData(e.packageName) { ok -> activity.runOnUiThread { report(ok, "Data cleared"); refresh() } }
+                    policy.clearData(e.packageName) { ok -> activity.runOnUiThread {
+                        if (screenOpen()) { report(ok, "Data cleared"); refresh() }
+                    } }
                 }
             })
         }
@@ -94,6 +99,8 @@ class AppActions(
     }
 
     fun install(r: Release, label: String) {
+        if (installPending || !screenOpen()) return
+        installPending = true
         val inline = onProgress
         if (inline != null) {
             val screen = activity as? ListScreen
@@ -102,6 +109,7 @@ class AppActions(
             Bg.run(activity, {
                 Updater.installRelease(activity, r) { n ->
                     activity.runOnUiThread {
+                        if (!screenOpen()) return@runOnUiThread
                         val done = Formatter.formatShortFileSize(activity, n)
                         when {
                             r.size > 0 && n >= r.size -> inline(r.packageName, -1, "Installing…")
@@ -112,6 +120,7 @@ class AppActions(
                     }
                 }
             }) { res ->
+                installPending = false
                 screen?.keysBlocked = false
                 inline(r.packageName, null, null)
                 finish(res, "$label ${r.versionName} installed")
@@ -121,9 +130,12 @@ class AppActions(
         val busy = BusyDialog(activity, "Downloading $label ${r.versionName}…").also { it.show() }
         Bg.run(activity, {
             Updater.installRelease(activity, r) { n ->
-                activity.runOnUiThread { busy.update("Downloading $label… ${Formatter.formatShortFileSize(activity, n)}") }
+                activity.runOnUiThread {
+                    if (screenOpen()) busy.update("Downloading $label… ${Formatter.formatShortFileSize(activity, n)}")
+                }
             }
         }) { res ->
+            installPending = false
             busy.dismiss()
             finish(res, "$label ${r.versionName} installed")
         }
