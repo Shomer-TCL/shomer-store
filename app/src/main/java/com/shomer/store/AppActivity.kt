@@ -35,7 +35,7 @@ class AppActivity : ListScreen() {
 
     override fun onResume() {
         super.onResume()
-        load()
+        if (::pkg.isInitialized && !isFinishing) load()
     }
 
     private fun load() {

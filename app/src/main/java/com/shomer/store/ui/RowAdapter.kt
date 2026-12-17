@@ -63,7 +63,11 @@ class RowAdapter(private val context: Context, private val compact: Boolean = fa
         }
         holder.itemView.setOnKeyListener { _, _, event ->
             if (!DpadKeys.isOk(event.keyCode)) return@setOnKeyListener false
-            val current = rows.getOrNull(holder.bindingAdapterPosition) ?: return@setOnKeyListener true
+            val current = rows.getOrNull(holder.bindingAdapterPosition)
+            if (current == null) {
+                holder.ok.cancel()
+                return@setOnKeyListener true
+            }
             holder.ok.onOkKey(
                 event,
                 onClick = { current.onClick?.invoke() },
@@ -104,9 +108,23 @@ class RowAdapter(private val context: Context, private val compact: Boolean = fa
         v.elevation = if (focused) Ui.dp(context, 4f).toFloat() else 0f
     }
 
+    private class CardView(context: Context) : LinearLayout(context) {
+        var cancelPress: (() -> Unit)? = null
+
+        override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+            super.onWindowFocusChanged(hasWindowFocus)
+            if (!hasWindowFocus) cancelPress?.invoke()
+        }
+
+        override fun onDetachedFromWindow() {
+            cancelPress?.invoke()
+            super.onDetachedFromWindow()
+        }
+    }
+
     private fun build(): View {
         val d = { v: Float -> Ui.dp(context, v) }
-        val root = LinearLayout(context).apply {
+        val root = CardView(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -166,6 +184,7 @@ class RowAdapter(private val context: Context, private val compact: Boolean = fa
         val progress: ProgressBar = view.findViewById(R.id.row_progress)
 
         init {
+            (view as CardView).cancelPress = ok::cancel
             view.setOnFocusChangeListener { _, has ->
                 if (!has) ok.cancel()
                 paint(this, has)
