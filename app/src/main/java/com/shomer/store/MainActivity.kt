@@ -36,6 +36,9 @@ class MainActivity : ListScreen() {
     private var loading = false
     private var pendingReload: Boolean? = null
     private var catalogBuildFailed = false
+    private var devModeCheckPending = false
+    private var devModeUiGeneration = 0L
+    private var devModeUiResumed = false
     private data class InstallProgress(val value: Int, val line: String?)
     private val progressByPackage = mutableMapOf<String, InstallProgress>()
     private lateinit var actions: AppActions
@@ -64,7 +67,14 @@ class MainActivity : ListScreen() {
 
     override fun onResume() {
         super.onResume()
+        devModeUiResumed = true
         if (Catalog.fetchedAt != 0L) reload(network = false)
+    }
+
+    override fun onPause() {
+        devModeUiResumed = false
+        devModeUiGeneration++
+        super.onPause()
     }
 
     private fun reload(network: Boolean) {
@@ -205,19 +215,34 @@ class MainActivity : ListScreen() {
                 }.show()
             }.show()
             else -> {
-                val wait = DevMode.lockedSeconds(this)
-                if (wait > 0) {
-                    toastShort("Try again in $wait s")
-                    return
+                val app = applicationContext
+                runDevModeCheck({ DevMode.lockedSeconds(app) }) { wait ->
+                    if (wait > 0) {
+                        toastShort("Try again in $wait s")
+                    } else {
+                        PinDialog(this, "Developer PIN") { pin ->
+                            runDevModeCheck({ DevMode.checkPin(app, pin) }) { ok ->
+                                if (ok) {
+                                    DevMode.setOn(this, true)
+                                    toastShort("Developer mode on until reboot")
+                                    drawHeader(null)
+                                } else toastShort("Wrong PIN")
+                            }
+                        }.show()
+                    }
                 }
-                PinDialog(this, "Developer PIN") { pin ->
-                    if (DevMode.checkPin(this, pin)) {
-                        DevMode.setOn(this, true)
-                        toastShort("Developer mode on until reboot")
-                        drawHeader(null)
-                    } else toastShort("Wrong PIN")
-                }.show()
             }
+        }
+    }
+
+    private fun <T> runDevModeCheck(work: () -> T, done: (T) -> Unit) {
+        if (!devModeUiResumed || devModeCheckPending) return
+        devModeCheckPending = true
+        val generation = devModeUiGeneration
+        Bg.run(this, work) { result ->
+            devModeCheckPending = false
+            if (!devModeUiResumed || generation != devModeUiGeneration) return@run
+            result.fold(done) { toastShort("Could not check the developer PIN. Try again.") }
         }
     }
 
