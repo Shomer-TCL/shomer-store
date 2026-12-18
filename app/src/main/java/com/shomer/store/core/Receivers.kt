@@ -14,12 +14,7 @@ class AdminReceiver : DeviceAdminReceiver() {
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        when (intent.action) {
-            Intent.ACTION_BOOT_COMPLETED -> {
-                // Developer mode never survives a reboot.
-                if (DevMode.isOn(context)) DevMode.setOn(context, false)
-            }
-        }
+        // Existing Guard reconciliation reapplies locked policy on boot and package replacement.
         Guard.sweepAsync(context)
         Guard.schedule(context)
         UpdateJobService.schedule(context, now = intent.action == Intent.ACTION_BOOT_COMPLETED)

@@ -27,20 +27,19 @@ class Policy(private val context: Context) {
         UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY,
     )
 
-    fun setInstallsBlocked(blocked: Boolean) {
-        if (!isDeviceOwner) return
-        for (r in installRestrictions) restrict(r, blocked)
+    fun setInstallsBlocked(blocked: Boolean): Boolean {
+        if (!isDeviceOwner) return false
+        // Attempt every restriction, even if an earlier write was refused.
+        return installRestrictions.map { restrict(it, blocked) }.all { it }
     }
 
-    fun setDebuggingBlocked(blocked: Boolean) {
-        if (!isDeviceOwner) return
-        restrict(UserManager.DISALLOW_DEBUGGING_FEATURES, blocked)
-        if (!blocked) {
-            // Dev mode: switch adb on as well (device owner may write this global setting).
-            safe("adb on") { dpm.setGlobalSetting(admin, android.provider.Settings.Global.ADB_ENABLED, "1") }
-        } else {
-            safe("adb off") { dpm.setGlobalSetting(admin, android.provider.Settings.Global.ADB_ENABLED, "0") }
+    fun setDebuggingBlocked(blocked: Boolean): Boolean {
+        if (!isDeviceOwner) return false
+        val restrictionOk = restrict(UserManager.DISALLOW_DEBUGGING_FEATURES, blocked)
+        val adbOk = safe(if (blocked) "adb off" else "adb on") {
+            dpm.setGlobalSetting(admin, android.provider.Settings.Global.ADB_ENABLED, if (blocked) "0" else "1")
         }
+        return restrictionOk && adbOk
     }
 
     private fun restrict(key: String, on: Boolean) = safe("restriction $key=$on") {
@@ -65,11 +64,12 @@ class Policy(private val context: Context) {
     }
 
     /** Apply the normal locked state (used at start, on boot and when dev mode ends). */
-    fun applyLockedState(devMode: Boolean) {
-        if (!isDeviceOwner) return
-        setInstallsBlocked(!devMode)
-        setDebuggingBlocked(!devMode)
+    fun applyLockedState(devMode: Boolean): Boolean {
+        if (!isDeviceOwner) return false
+        val installsOk = setInstallsBlocked(!devMode)
+        val debuggingOk = setDebuggingBlocked(!devMode)
         protectCore()
+        return installsOk && debuggingOk
     }
 
     fun installed(pkg: String): Boolean = try {
@@ -152,8 +152,12 @@ class Policy(private val context: Context) {
         }.getOrElse { Log.w(TAG, "permission $pkg $perm=$grant", it); false }
     }
 
-    private inline fun safe(what: String, block: () -> Unit) {
-        try { block() } catch (e: Exception) { Log.w(TAG, "policy: $what failed", e) }
+    private inline fun safe(what: String, block: () -> Unit): Boolean = try {
+        block()
+        true
+    } catch (e: Exception) {
+        Log.w(TAG, "policy: $what failed", e)
+        false
     }
 
     companion object { private const val TAG = "ShomerStore" }

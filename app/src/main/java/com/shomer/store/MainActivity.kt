@@ -5,16 +5,13 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
 import com.shomer.store.core.Catalog
-import com.shomer.store.core.DevMode
 import com.shomer.store.core.Entry
-import com.shomer.store.core.Guard
 import com.shomer.store.core.Policy
 import com.shomer.store.dpad.TabKeys
 import com.shomer.store.ui.AppActions
 import com.shomer.store.ui.Bg
 import com.shomer.store.ui.ListDialog
 import com.shomer.store.ui.ListScreen
-import com.shomer.store.ui.PinDialog
 import com.shomer.store.ui.Row
 import com.shomer.store.ui.toastShort
 import java.text.DateFormat
@@ -36,9 +33,6 @@ class MainActivity : ListScreen() {
     private var loading = false
     private var pendingReload: Boolean? = null
     private var catalogBuildFailed = false
-    private var devModeCheckPending = false
-    private var devModeUiGeneration = 0L
-    private var devModeUiResumed = false
     private data class InstallProgress(val value: Int, val line: String?)
     private val progressByPackage = mutableMapOf<String, InstallProgress>()
     private lateinit var actions: AppActions
@@ -67,14 +61,7 @@ class MainActivity : ListScreen() {
 
     override fun onResume() {
         super.onResume()
-        devModeUiResumed = true
         if (Catalog.fetchedAt != 0L) reload(network = false)
-    }
-
-    override fun onPause() {
-        devModeUiResumed = false
-        devModeUiGeneration++
-        super.onPause()
     }
 
     private fun reload(network: Boolean) {
@@ -116,7 +103,6 @@ class MainActivity : ListScreen() {
             ?: if (catalogBuildFailed) "Could not load apps" else null
             ?: Catalog.releasesError?.let { "Offline: $it" }
             ?: if (!Policy(this).isDeviceOwner) "Not device owner: limited" else null
-            ?: if (DevMode.isOn(this)) "Developer mode ON" else null
         setStatus(note)
     }
 
@@ -192,58 +178,9 @@ class MainActivity : ListScreen() {
                 showSystem = !showSystem
                 reload(network = false)
             }),
-            Row(if (DevMode.isOn(this)) "Developer mode: turn off" else "Developer mode", onClick = { devMode() }),
             Row("About", onClick = { about() }),
         )
         ListDialog(this, "Menu", rows).show()
-    }
-
-    private fun devMode() {
-        when {
-            DevMode.isOn(this) -> {
-                DevMode.setOn(this, false)
-                Guard.sweepAsync(this)
-                toastShort("Developer mode off")
-                drawHeader(null)
-            }
-            !DevMode.hasPin(this) -> PinDialog(this, "Set a developer PIN") { first ->
-                PinDialog(this, "Enter it again") { second ->
-                    if (first == second) {
-                        DevMode.setPin(this, first)
-                        toastShort("PIN set")
-                    } else toastShort("PINs differ")
-                }.show()
-            }.show()
-            else -> {
-                val app = applicationContext
-                runDevModeCheck({ DevMode.lockedSeconds(app) }) { wait ->
-                    if (wait > 0) {
-                        toastShort("Try again in $wait s")
-                    } else {
-                        PinDialog(this, "Developer PIN") { pin ->
-                            runDevModeCheck({ DevMode.checkPin(app, pin) }) { ok ->
-                                if (ok) {
-                                    DevMode.setOn(this, true)
-                                    toastShort("Developer mode on until reboot")
-                                    drawHeader(null)
-                                } else toastShort("Wrong PIN")
-                            }
-                        }.show()
-                    }
-                }
-            }
-        }
-    }
-
-    private fun <T> runDevModeCheck(work: () -> T, done: (T) -> Unit) {
-        if (!devModeUiResumed || devModeCheckPending) return
-        devModeCheckPending = true
-        val generation = devModeUiGeneration
-        Bg.run(this, work) { result ->
-            devModeCheckPending = false
-            if (!devModeUiResumed || generation != devModeUiGeneration) return@run
-            result.fold(done) { toastShort("Could not check the developer PIN. Try again.") }
-        }
     }
 
     private fun about() {
