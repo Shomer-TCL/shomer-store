@@ -24,13 +24,53 @@ There is no developer option or PIN enrollment in the Store UI. No companion shi
 - The Store owns the committed boot identity and elapsed deadline, not the Binder client or companion. Unbinding, process loss or uninstall of the **companion** after admission does not end it. An ordinary Store process restart restores only a committed, unexpired session in the same verified boot. Reboot or an unreliable boot identity re-locks; no saved boolean or old PIN record can grant access. Store commits a non-restorable preparation record and arms an independent elapsed-realtime expiry alarm before applying policy, commits the active grant before acknowledging it, and reconciles at startup and during the existing Guard sweep. Android can defer alarm delivery, suppress broadcasts while Store is force-stopped, or refuse device-policy operations; this is not a hard real-time OS lease. Failed policy operations return unavailable, revoke Store authorization and trigger relock/reconciliation whenever Android permits.
 - This only changes the same Store-owned install restrictions, debugging restriction and ADB setting that the old Store mode controlled. It does not enable Android's general Developer Options UI, add a new system privilege or suspend the Guard that checks/removes disallowed apps.
 
+## ROM prerequisites
+
+The normal package is `com.shomer.store`, launcher
+`com.shomer.store.MainActivity`, minimum Android 11. A sideloaded APK is only
+suitable for unprivileged viewing and testing; it is not a drop-in production
+installer. The production image needs all of these independently:
+
+- **Privileged system placement:** install the production APK under the intended
+  partition's `priv-app` directory. Ship
+  [the permission allowlist](docs/privapp-permissions-com.shomer.store.xml)
+  under that same partition's `etc/permissions`; a normal sideload or an XML
+  entry on a different partition does not grant privileged permissions.
+- **Device owner:** provision the existing Store admin during managed device
+  setup for the Store's device-policy restrictions and applicable management
+  calls. Device owner does not make an app a system app and does not grant
+  every manifest permission. Check signature/installer-only permissions
+  separately on the actual ROM.
+- **Usage access:** StorageStatsManager's per-package storage totals depend on
+  `PACKAGE_USAGE_STATS` and Android's usage-access AppOp. Verify it for the
+  production package/user if that screen needs the data; without it the app
+  falls back to APK size. This access is independent of device owner.
+- **Signing/package policy:** use the intended offline production signing
+  identity and verify the production protected-package list and allowlist
+  against the exact ROM. Never deploy an emulator/debug signer.
+
+See [ROM integration](docs/ROM-INTEGRATION.md) for the existing configuration.
+The emulator checks below do not validate or change reboot, owner, package
+enforcement, or installation policy.
+
 ## Build
 
 ```
 ./gradlew assembleRelease
 ```
 
-Without the signing env vars this signs with the Android debug key (dev only). See [docs/ROM-INTEGRATION.md](docs/ROM-INTEGRATION.md) for the production key, build-time settings and how to put the store in the ROM.
+Without signing environment variables the existing local configuration uses the Android debug key for development only. Production signing and release publication are manual. See [ROM integration](docs/ROM-INTEGRATION.md) for the production key and build settings.
+
+## Tests
+
+[Store emulator E2E](https://github.com/Shomer-TCL/shomer-store/actions/workflows/android-e2e.yml)
+uses JDK 17, Gradle 9.7.1, AGP 9.4.1 and SDK 36. It runs regular host tests
+with synthetic fixtures, builds with a throwaway debug key and installs just
+the Store on a fresh offline Android 11 emulator. It verifies About reports
+no device owner, operates only the app display toggle, and checks the test
+did not change the package list or ADB setting. It does not exercise install,
+uninstall, update, device owner provisioning, reboot, or production guard
+enforcement. Run it manually, or by changing the workflow file on main.
 
 ## Code
 
