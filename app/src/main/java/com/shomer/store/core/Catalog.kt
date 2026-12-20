@@ -2,6 +2,7 @@ package com.shomer.store.core
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 
@@ -44,39 +45,52 @@ object Catalog {
         val releaseSnapshot = releases
         val byPkg = releaseSnapshot.associateBy { it.packageName }
         val out = linkedMapOf<String, Entry>()
-        val installed = pm.getInstalledPackages(PackageManager.MATCH_UNINSTALLED_PACKAGES).filter {
-            (it.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_INSTALLED != 0
-        }
-        for (pi in installed) {
-            val ai = pi.applicationInfo ?: continue
-            val system = ai.flags and ApplicationInfo.FLAG_SYSTEM != 0
+        for (pi in pm.getInstalledPackages(PackageManager.MATCH_UNINSTALLED_PACKAGES)) {
             val rel = byPkg[pi.packageName]
-            if (system && !showSystem && rel == null) continue
-            out[pi.packageName] = Entry(
-                packageName = pi.packageName,
-                label = ai.loadLabel(pm).toString(),
-                icon = runCatching { ai.loadIcon(pm) }.getOrNull() ?: genericIcon(context),
-                installedVersion = pi.versionName ?: "",
-                system = system,
-                releases = rel,
-                state = rel?.let { Updater.state(context, it) },
-            )
+            val entry = installedEntry(context, pi, rel, showSystem) ?: continue
+            out[entry.packageName] = entry
         }
         for (rel in releaseSnapshot) {
-            if (rel.packageName in out) continue
-            out[rel.packageName] = Entry(
-                packageName = rel.packageName,
-                label = rel.displayName,
-                icon = genericIcon(context),
-                installedVersion = null,
-                system = false,
-                releases = rel,
-                state = Updater.state(context, rel),
-            )
+            if (rel.packageName !in out) out[rel.packageName] = availableEntry(context, rel)
         }
         return out.values.sortedBy { it.label.lowercase() }
     }
 
-    fun entry(context: Context, pkg: String): Entry? =
-        build(context, showSystem = true).firstOrNull { it.packageName == pkg }
+    fun entry(context: Context, pkg: String): Entry? {
+        val release = releases.firstOrNull { it.packageName == pkg }
+        val info = try {
+            context.packageManager.getPackageInfo(pkg, PackageManager.MATCH_UNINSTALLED_PACKAGES)
+        } catch (_: PackageManager.NameNotFoundException) {
+            null
+        }
+        return info?.let { installedEntry(context, it, release, showSystem = true) }
+            ?: release?.let { availableEntry(context, it) }
+    }
+
+    private fun installedEntry(context: Context, pi: PackageInfo, rel: AppReleases?, showSystem: Boolean): Entry? {
+        val ai = pi.applicationInfo ?: return null
+        if (ai.flags and ApplicationInfo.FLAG_INSTALLED == 0) return null
+        val system = ai.flags and ApplicationInfo.FLAG_SYSTEM != 0
+        if (system && !showSystem && rel == null) return null
+        val pm = context.packageManager
+        return Entry(
+            packageName = pi.packageName,
+            label = ai.loadLabel(pm).toString(),
+            icon = runCatching { ai.loadIcon(pm) }.getOrNull() ?: genericIcon(context),
+            installedVersion = pi.versionName ?: "",
+            system = system,
+            releases = rel,
+            state = rel?.let { Updater.state(context, it) },
+        )
+    }
+
+    private fun availableEntry(context: Context, rel: AppReleases): Entry = Entry(
+        packageName = rel.packageName,
+        label = rel.displayName,
+        icon = genericIcon(context),
+        installedVersion = null,
+        system = false,
+        releases = rel,
+        state = Updater.state(context, rel),
+    )
 }

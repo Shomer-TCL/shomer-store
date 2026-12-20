@@ -3,6 +3,7 @@ package com.shomer.store.core
 import android.content.Context
 import android.util.Log
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Update rules (owner, Dec 3 2026): every release newer than the installed version shows as an
@@ -12,6 +13,9 @@ import java.io.File
  */
 object Updater {
     private const val TAG = "ShomerUpdater"
+    // An AppActivity can be left/reopened while the job keeps running. Share admission
+    // across those screens and with the required-update worker for the same package.
+    private val installingPackages = ConcurrentHashMap.newKeySet<String>()
 
     data class State(
         val apps: AppReleases,
@@ -37,10 +41,12 @@ object Updater {
 
     /** Downloads, verifies and installs one release. Throws [Verifier.Rejected] or returns the outcome. */
     fun installRelease(context: Context, release: Release, onProgress: ((Long) -> Unit)? = null): Installer.Outcome {
-        return withStagedApk(File(context.cacheDir, "dl")) { apk ->
-            val sha = Http.download(release.apkUrl, apk, onProgress)
-            val checked = Verifier.check(context, apk, release.packageName, release.sha256, sha)
-            Installer.install(context, apk, checked.packageName)
+        return withInstallAdmission(release.packageName) {
+            withStagedApk(File(context.cacheDir, "dl")) { apk ->
+                val sha = Http.download(release.apkUrl, apk, onProgress)
+                val checked = Verifier.check(context, apk, release.packageName, release.sha256, sha)
+                Installer.install(context, apk, checked.packageName)
+            }
         }
     }
 
@@ -49,7 +55,16 @@ object Updater {
         return withStagedApk(File(context.cacheDir, "local")) { apk ->
             file.inputStream().use { i -> apk.outputStream().use { o -> i.copyTo(o) } }
             val checked = Verifier.check(context, apk)
-            Installer.install(context, apk, checked.packageName)
+            withInstallAdmission(checked.packageName) { Installer.install(context, apk, checked.packageName) }
+        }
+    }
+
+    private fun withInstallAdmission(packageName: String, install: () -> Installer.Outcome): Installer.Outcome {
+        if (!installingPackages.add(packageName)) return Installer.Outcome(false, "An install is already in progress")
+        return try {
+            install()
+        } finally {
+            installingPackages.remove(packageName)
         }
     }
 

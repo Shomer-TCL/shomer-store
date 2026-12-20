@@ -142,7 +142,8 @@ abstract class ListScreen : Activity() {
     protected open fun onLeftRight(event: KeyEvent): Boolean = false
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (keysBlocked) return true
+        // Back may leave an inline installation running; keep all other actions blocked here.
+        if (keysBlocked && event.keyCode != KeyEvent.KEYCODE_BACK) return true
         if (ListKeys.step(list, currentFocus, event)) return true
         if (DpadKeys.isMenu(event.keyCode)) {
             // Open on key-up only after our own key-down, so a key that closed a dialog doesn't reopen it.

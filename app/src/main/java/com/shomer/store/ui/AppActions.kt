@@ -115,8 +115,9 @@ class AppActions(
             val screen = activity as? ListScreen
             screen?.keysBlocked = true
             inline(r.packageName, -1, "Starting…")
+            val app = activity.applicationContext
             Bg.run(activity, {
-                Updater.installRelease(activity, r) { n ->
+                Updater.installRelease(app, r) { n ->
                     activity.runOnUiThread {
                         if (!screenOpen()) return@runOnUiThread
                         val done = Formatter.formatShortFileSize(activity, n)
