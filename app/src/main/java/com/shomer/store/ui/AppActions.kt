@@ -1,6 +1,7 @@
 package com.shomer.store.ui
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.text.format.Formatter
 import com.shomer.store.core.Config
@@ -21,6 +22,10 @@ class AppActions(
 ) {
 
     private val policy = Policy(activity)
+    private var installPending = false
+    private var uninstallPending = false
+
+    private fun screenOpen(): Boolean = !activity.isFinishing && !activity.isDestroyed
 
     fun rows(e: Entry): List<Row> {
         val out = mutableListOf<Row>()
@@ -73,11 +78,20 @@ class AppActions(
             })
             out += Row("Clear data", onClick = {
                 ListDialog.confirm(activity, "Delete all data of ${e.label}?", "Clear data") {
-                    policy.clearData(e.packageName) { ok -> activity.runOnUiThread { report(ok, "Data cleared"); refresh() } }
+                    policy.clearData(e.packageName) { result -> activity.runOnUiThread {
+                        if (screenOpen()) {
+                            when (result) {
+                                Policy.ClearDataResult.CLEARED -> report(true, "Data cleared")
+                                Policy.ClearDataResult.REQUESTED -> report(true, "Data clear requested")
+                                Policy.ClearDataResult.FAILED -> report(false, "")
+                            }
+                            refresh()
+                        }
+                    } }
                 }
             })
         }
-        out += Row("Clear cache", onClick = { report(policy.clearCache(e.packageName), "Cache cleared"); refresh() })
+        out += Row("Clear cache", onClick = { report(policy.clearCache(e.packageName), "Cache clear requested"); refresh() })
         out += Row("Permissions", onClick = {
             activity.startActivity(Intent(activity, PermissionsActivity::class.java).putExtra("pkg", e.packageName))
         })
@@ -94,6 +108,8 @@ class AppActions(
     }
 
     fun install(r: Release, label: String) {
+        if (installPending || !screenOpen()) return
+        installPending = true
         val inline = onProgress
         if (inline != null) {
             val screen = activity as? ListScreen
@@ -102,6 +118,7 @@ class AppActions(
             Bg.run(activity, {
                 Updater.installRelease(activity, r) { n ->
                     activity.runOnUiThread {
+                        if (!screenOpen()) return@runOnUiThread
                         val done = Formatter.formatShortFileSize(activity, n)
                         when {
                             r.size > 0 && n >= r.size -> inline(r.packageName, -1, "Installing…")
@@ -112,6 +129,7 @@ class AppActions(
                     }
                 }
             }) { res ->
+                installPending = false
                 screen?.keysBlocked = false
                 inline(r.packageName, null, null)
                 finish(res, "$label ${r.versionName} installed")
@@ -121,17 +139,23 @@ class AppActions(
         val busy = BusyDialog(activity, "Downloading $label ${r.versionName}…").also { it.show() }
         Bg.run(activity, {
             Updater.installRelease(activity, r) { n ->
-                activity.runOnUiThread { busy.update("Downloading $label… ${Formatter.formatShortFileSize(activity, n)}") }
+                activity.runOnUiThread {
+                    if (screenOpen()) busy.update("Downloading $label… ${Formatter.formatShortFileSize(activity, n)}")
+                }
             }
         }) { res ->
+            installPending = false
             busy.dismiss()
             finish(res, "$label ${r.versionName} installed")
         }
     }
 
     private fun uninstall(e: Entry) {
+        if (uninstallPending || !screenOpen()) return
+        uninstallPending = true
         val busy = BusyDialog(activity, "Removing ${e.label}…").also { it.show() }
         Bg.run(activity, { Installer.uninstall(activity, e.packageName) }) { res ->
+            uninstallPending = false
             busy.dismiss()
             finish(res, "${e.label} removed")
         }
@@ -153,7 +177,21 @@ class AppActions(
     }
 
     private fun open(pkg: String) {
-        activity.packageManager.getLaunchIntentForPackage(pkg)?.let { activity.startActivity(it) }
+        if (!screenOpen()) return
+        try {
+            val intent = activity.packageManager.getLaunchIntentForPackage(pkg)
+            if (intent == null) {
+                message("Can't open app", "This app is no longer available to open.")
+                refresh()
+                return
+            }
+            activity.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            message("Can't open app", "This app is no longer available to open.")
+            refresh()
+        } catch (_: SecurityException) {
+            message("Can't open app", "Android did not allow this app to open.")
+        }
     }
 
     private fun report(ok: Boolean, okText: String) {

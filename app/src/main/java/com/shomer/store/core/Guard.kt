@@ -32,8 +32,8 @@ object Guard {
     }
 
     fun sweep(context: Context) {
-        val policy = Policy(context)
-        policy.applyLockedState(DevMode.isOn(context))
+        runCatching { DevMode.reconcile(context) }
+            .onFailure { Log.w(TAG, "developer-session reconciliation", it) }
         val pm = context.packageManager
         for (p in pm.getInstalledPackages(0)) {
             check(context, p.packageName)

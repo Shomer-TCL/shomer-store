@@ -18,18 +18,20 @@ object Http {
             c.instanceFollowRedirects = false
             c.setRequestProperty("User-Agent", UA)
             if (accept != null) c.setRequestProperty("Accept", accept)
-            val code = c.responseCode
-            if (code in 300..399) {
-                val loc = c.getHeaderField("Location") ?: throw IOException("Redirect without Location")
-                c.disconnect()
-                current = URL(URL(current), loc).toString()
-                return@repeat
+            var handedOff = false
+            try {
+                val code = c.responseCode
+                if (code in 300..399) {
+                    val loc = c.getHeaderField("Location") ?: throw IOException("Redirect without Location")
+                    current = URL(URL(current), loc).toString()
+                    return@repeat
+                }
+                if (code !in 200..299) throw IOException("HTTP $code for $current")
+                handedOff = true
+                return c
+            } finally {
+                if (!handedOff) c.disconnect()
             }
-            if (code !in 200..299) {
-                c.disconnect()
-                throw IOException("HTTP $code for $current")
-            }
-            return c
         }
         throw IOException("Too many redirects")
     }

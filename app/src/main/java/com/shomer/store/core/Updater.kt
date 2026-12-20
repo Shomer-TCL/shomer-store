@@ -37,51 +37,48 @@ object Updater {
 
     /** Downloads, verifies and installs one release. Throws [Verifier.Rejected] or returns the outcome. */
     fun installRelease(context: Context, release: Release, onProgress: ((Long) -> Unit)? = null): Installer.Outcome {
-        val dir = File(context.cacheDir, "dl").apply { mkdirs() }
-        val apk = File(dir, "${release.packageName}.apk")
-        try {
+        return withStagedApk(File(context.cacheDir, "dl")) { apk ->
             val sha = Http.download(release.apkUrl, apk, onProgress)
             val checked = Verifier.check(context, apk, release.packageName, release.sha256, sha)
-            return Installer.install(context, apk, checked.packageName)
-        } finally {
-            apk.delete()
+            Installer.install(context, apk, checked.packageName)
         }
     }
 
     fun installLocal(context: Context, file: File): Installer.Outcome {
         // Copy first so the checked bytes are exactly the installed bytes.
-        val dir = File(context.cacheDir, "local").apply { mkdirs() }
-        val apk = File(dir, "local.apk")
-        try {
+        return withStagedApk(File(context.cacheDir, "local")) { apk ->
             file.inputStream().use { i -> apk.outputStream().use { o -> i.copyTo(o) } }
             val checked = Verifier.check(context, apk)
-            return Installer.install(context, apk, checked.packageName)
-        } finally {
-            apk.delete()
+            Installer.install(context, apk, checked.packageName)
         }
     }
 
     /** Background run: fetch releases and apply forced updates silently. Returns a short summary. */
-    fun runForced(context: Context): String {
+    fun runForced(context: Context, shouldStop: () -> Boolean = { false }): String {
         val all = Releases.fetch()
-        val done = mutableListOf<String>()
+        val summary = RequiredUpdateSummary()
         // The store last, so its own restart doesn't cut other updates short.
         val ordered = all.sortedBy { it.packageName == context.packageName }
         for (apps in ordered) {
+            if (shouldStop()) return summary.display()
             val s = state(context, apps)
             if (!s.forced) continue
+            if (shouldStop()) return summary.display()
             try {
                 val out = installRelease(context, apps.latest)
                 Log.i(TAG, "forced ${apps.packageName} -> ${apps.latest.versionName}: ${out.message}")
-                if (out.ok) done += "${apps.packageName} ${apps.latest.versionName}"
+                if (out.ok) summary.installed("${apps.packageName} ${apps.latest.versionName}") else summary.failed()
             } catch (e: Exception) {
+                summary.failed()
                 Log.w(TAG, "forced ${apps.packageName} failed", e)
             }
         }
+        val result = summary.display()
+        if (shouldStop()) return result
         context.getSharedPreferences("store", Context.MODE_PRIVATE).edit()
             .putLong("lastCheck", System.currentTimeMillis())
-            .putString("lastForced", done.joinToString(", "))
+            .putString("lastForced", result)
             .apply()
-        return if (done.isEmpty()) "No forced updates" else "Updated: ${done.joinToString(", ")}"
+        return result.ifEmpty { "No forced updates" }
     }
 }

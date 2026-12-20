@@ -15,6 +15,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.shomer.store.R
 import com.shomer.store.dpad.DpadKeys
 import com.shomer.store.dpad.ListKeys
+import com.shomer.store.dpad.MenuKeyPress
 
 /**
  * Base screen: a title (with optional tab pills and a status line), one list of cards,
@@ -31,8 +32,17 @@ abstract class ListScreen : Activity() {
     protected lateinit var footerHint: TextView
     protected lateinit var list: RecyclerView
     protected lateinit var adapter: RowAdapter
+    private val menuPress = MenuKeyPress()
     var keysBlocked = false
-    private var menuDown = false
+        set(value) {
+            field = value
+            if (value) menuPress.cancel()
+        }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) menuPress.cancel()
+    }
 
     private fun d(v: Float) = Ui.dp(this, v)
 
@@ -136,10 +146,9 @@ abstract class ListScreen : Activity() {
         if (ListKeys.step(list, currentFocus, event)) return true
         if (DpadKeys.isMenu(event.keyCode)) {
             // Open on key-up only after our own key-down, so a key that closed a dialog doesn't reopen it.
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) menuDown = true
-            if (event.action == KeyEvent.ACTION_UP && menuDown) {
-                menuDown = false
-                onMenu()
+            when (event.action) {
+                KeyEvent.ACTION_DOWN -> menuPress.down(event.keyCode, event.deviceId, event.downTime, event.repeatCount)
+                KeyEvent.ACTION_UP -> if (menuPress.up(event.keyCode, event.deviceId, event.downTime, event.isCanceled)) onMenu()
             }
             return true
         }

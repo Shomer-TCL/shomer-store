@@ -34,6 +34,8 @@ object DpadKeys {
         if (text.isEmpty()) return false
         val start = field.selectionStart
         val end = field.selectionEnd
+        if (start !in 0..text.length || end !in 0..text.length) return false
+        if (start != end) return keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
         return when (keyCode) {
             KeyEvent.KEYCODE_DPAD_LEFT -> minOf(start, end) > 0
             KeyEvent.KEYCODE_DPAD_RIGHT -> maxOf(start, end) < text.length

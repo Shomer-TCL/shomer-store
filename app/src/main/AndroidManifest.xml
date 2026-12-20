@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <permission
+        android:name="com.shomer.store.permission.REQUEST_DEVELOPER_SESSION"
+        android:protectionLevel="signature" />
+
     <!-- Normal permissions -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -77,8 +81,14 @@
             </intent-filter>
         </receiver>
 
+        <receiver android:name=".core.DeveloperUnlockExpiryReceiver" android:exported="false" />
         <receiver android:name=".core.SweepReceiver" android:exported="false" />
         <receiver android:name=".core.SessionResultReceiver" android:exported="false" />
+
+        <service
+            android:name=".core.DeveloperUnlockService"
+            android:exported="true"
+            android:permission="com.shomer.store.permission.REQUEST_DEVELOPER_SESSION" />
 
         <service
             android:name=".core.UpdateJobService"

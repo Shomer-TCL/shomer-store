@@ -1,58 +1,267 @@
 package com.shomer.store.core
 
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
-import android.util.Base64
-import java.security.SecureRandom
-import javax.crypto.SecretKeyFactory
-import javax.crypto.spec.PBEKeySpec
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.Message
+import android.os.Messenger
+import android.os.Process
+import android.os.RemoteException
+import android.os.SystemClock
+import android.os.UserHandle
+import android.provider.Settings
+import android.util.Log
+import java.security.MessageDigest
 
-/**
- * PIN-locked developer mode: while on, adb and installs from other sources are allowed.
- * The guard keeps removing non-Shomer apps meanwhile. It switches off again at every boot.
- * Only a salted PBKDF2 hash of the PIN is stored.
- */
+private object UnlockProtocol {
+    const val PACKAGE = "com.shomer.store.unlocker"
+    const val PERMISSION = "com.shomer.store.permission.REQUEST_DEVELOPER_SESSION"
+    const val REQUEST = 1
+    const val RESULT = 2
+    const val GRANTED = 0
+    const val DENIED = 1
+    const val INVALID_DURATION = 2
+    const val ALREADY_ACTIVE = 3
+    const val UNAVAILABLE = 4
+    const val DEADLINE_KEY = "expiresAtElapsedRealtimeMs"
+}
+
+/** The Store owns the elapsed-time grant and alarm; old PIN/mode preferences are never read. */
 object DevMode {
-    private const val PREFS = "devmode"
-    private const val ITER = 20_000
+    private const val TAG = "StoreDeveloperSession"
+    private const val PREFS = "developerSessionV1"
+    private const val PHASE = "phase"
+    private const val PREPARED = 1
+    private const val ACTIVE = 2
+    private const val BOOT = "bootCount"
+    private const val DEADLINE = "deadlineElapsed"
+    private const val MAX_MS = 240L * 60_000L
+    private const val RELOCK_RETRY_MS = 15_000L
+
+    internal data class Reply(val status: Int, val deadline: Long = 0L)
+    private data class Session(val boot: Int, val deadline: Long)
+    // A failed preferences commit can mutate in-process memory without committing to disk.
+    private var storageUncertain = false
 
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun hasPin(c: Context): Boolean = prefs(c).contains("hash")
-    fun isOn(c: Context): Boolean = prefs(c).getBoolean("on", false)
-
-    fun setPin(c: Context, pin: String) {
-        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        prefs(c).edit()
-            .putString("salt", Base64.encodeToString(salt, Base64.NO_WRAP))
-            .putString("hash", Base64.encodeToString(hash(pin, salt), Base64.NO_WRAP))
-            .putInt("fails", 0)
-            .apply()
+    private fun bootIdentity(c: Context): Int = try {
+        Settings.Global.getInt(c.contentResolver, Settings.Global.BOOT_COUNT, -1)
+    } catch (_: RuntimeException) {
+        -1
     }
 
-    /** Returns true when the PIN is right. After 5 wrong tries each try waits 30 s longer. */
-    fun checkPin(c: Context, pin: String): Boolean {
-        val p = prefs(c)
-        val until = p.getLong("lockedUntil", 0)
-        if (System.currentTimeMillis() < until) return false
-        val salt = Base64.decode(p.getString("salt", "") ?: "", Base64.NO_WRAP)
-        val want = Base64.decode(p.getString("hash", "") ?: "", Base64.NO_WRAP)
-        val ok = want.isNotEmpty() && java.security.MessageDigest.isEqual(hash(pin, salt), want)
-        val fails = if (ok) 0 else p.getInt("fails", 0) + 1
-        p.edit().putInt("fails", fails)
-            .putLong("lockedUntil", if (fails >= 5) System.currentTimeMillis() + 30_000L * (fails - 4) else 0)
-            .apply()
-        return ok
+    private fun isCurrent(c: Context, grant: Session): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        return grant.boot >= 0 && grant.deadline > now && grant.deadline - now <= MAX_MS &&
+            bootIdentity(c) == grant.boot
     }
 
-    fun lockedSeconds(c: Context): Long =
-        ((prefs(c).getLong("lockedUntil", 0) - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
-
-    fun setOn(c: Context, on: Boolean) {
-        prefs(c).edit().putBoolean("on", on).commit()
-        Policy(c).applyLockedState(on)
+    private fun load(c: Context): Session? {
+        if (storageUncertain) return null
+        return try {
+            val p = prefs(c)
+            if (p.getInt(PHASE, 0) != ACTIVE) return null
+            val grant = Session(p.getInt(BOOT, -1), p.getLong(DEADLINE, 0L))
+            grant.takeIf { isCurrent(c, it) }
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Could not read developer session", e)
+            null
+        }
     }
 
-    private fun hash(pin: String, salt: ByteArray): ByteArray =
-        SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1")
-            .generateSecret(PBEKeySpec(pin.toCharArray(), salt, ITER, 256)).encoded
+    @Synchronized
+    fun isOn(c: Context): Boolean = load(c) != null
+
+    /** Used by Store start, boot/package reconciliation, Guard sweeps and the expiry alarm. */
+    @Synchronized
+    fun reconcile(c: Context) {
+        restore(c)
+    }
+
+    private fun restore(c: Context): Boolean {
+        val active = load(c)
+        if (active != null && arm(c, active.deadline) &&
+            applyPolicy(c, true) && isCurrent(c, active)
+        ) return true
+        close(c)
+        return false
+    }
+
+    /** Only the authenticated service calls this, after its per-message identity check. */
+    @Synchronized
+    internal fun request(c: Context, minutes: Int): Reply {
+        if (minutes !in 1..240) return Reply(UnlockProtocol.INVALID_DURATION)
+        if (load(c) != null) return Reply(UnlockProtocol.ALREADY_ACTIVE)
+
+        val boot = bootIdentity(c)
+        if (!close(c) || boot < 0) return Reply(UnlockProtocol.UNAVAILABLE)
+        val deadline = SystemClock.elapsedRealtime() + minutes * 60_000L
+        val grant = Session(boot, deadline)
+        // A partially prepared transition is never restored after process death.
+        if (!write(c, grant, PREPARED) || !arm(c, deadline) ||
+            !applyPolicy(c, true) || !isCurrent(c, grant) || !write(c, grant, ACTIVE) ||
+            !isCurrent(c, grant)
+        ) {
+            close(c)
+            return Reply(UnlockProtocol.UNAVAILABLE)
+        }
+        return Reply(UnlockProtocol.GRANTED, deadline)
+    }
+
+    private fun write(c: Context, grant: Session, phase: Int): Boolean {
+        storageUncertain = true
+        val committed = runCatching {
+            prefs(c).edit().putInt(PHASE, phase).putInt(BOOT, grant.boot)
+                .putLong(DEADLINE, grant.deadline).commit()
+        }.getOrDefault(false)
+        if (committed) storageUncertain = false
+        return committed
+    }
+
+    private fun clear(c: Context): Boolean {
+        val cleared = runCatching {
+            val p = prefs(c)
+            // Retry a prior failed commit even if the in-memory snapshot now looks empty.
+            (!storageUncertain && p.all.isEmpty()) || p.edit().clear().commit()
+        }.getOrDefault(false)
+        storageUncertain = !cleared
+        return cleared
+    }
+
+    private fun close(c: Context): Boolean {
+        val storedClosed = clear(c)
+        val owner = try {
+            Policy(c).isDeviceOwner
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Could not verify policy authority", e)
+            arm(c, SystemClock.elapsedRealtime() + RELOCK_RETRY_MS)
+            return false
+        }
+        if (!owner) return false
+        val policyClosed = applyPolicy(c, false)
+        if (storedClosed && policyClosed) {
+            runCatching { c.getSystemService(AlarmManager::class.java)?.cancel(expiryIntent(c)) }
+            return true
+        }
+        // Reconciliation also runs periodically if the alarm cannot be scheduled.
+        arm(c, SystemClock.elapsedRealtime() + RELOCK_RETRY_MS)
+        return false
+    }
+
+    private fun applyPolicy(c: Context, unlocked: Boolean): Boolean = try {
+        Policy(c).applyLockedState(unlocked)
+    } catch (e: RuntimeException) {
+        Log.w(TAG, "Could not apply developer-session policy", e)
+        false
+    }
+
+    private fun expiryIntent(c: Context): PendingIntent = PendingIntent.getBroadcast(
+        c, 28, Intent(c, DeveloperUnlockExpiryReceiver::class.java),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    private fun arm(c: Context, deadline: Long): Boolean = try {
+        val alarms = c.getSystemService(AlarmManager::class.java)
+        if (alarms == null) false else {
+            alarms.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, deadline, expiryIntent(c))
+            true
+        }
+    } catch (e: RuntimeException) {
+        Log.w(TAG, "Could not arm developer-session reconciliation", e)
+        false
+    }
+}
+
+/** Explicit bound service. Messenger supplies the real sending Binder UID on every IPC message. */
+class DeveloperUnlockService : Service() {
+    private lateinit var thread: HandlerThread
+    private lateinit var endpoint: Messenger
+
+    override fun onCreate() {
+        super.onCreate()
+        thread = HandlerThread("store-developer-session").apply { start() }
+        endpoint = Messenger(Handler(thread.looper) { msg ->
+            process(msg)
+            true
+        })
+    }
+
+    override fun onBind(intent: Intent): IBinder = endpoint.binder
+
+    override fun onDestroy() {
+        thread.quitSafely()
+        super.onDestroy()
+    }
+
+    private fun process(msg: Message) {
+        val client = msg.replyTo ?: return
+        val reply = when {
+            !trustedCaller(msg.sendingUid) -> DevMode.Reply(UnlockProtocol.DENIED)
+            msg.what != UnlockProtocol.REQUEST -> DevMode.Reply(UnlockProtocol.DENIED)
+            else -> try {
+                DevMode.request(applicationContext, msg.arg1)
+            } catch (e: RuntimeException) {
+                Log.w("StoreDeveloperSession", "Could not reconcile developer session", e)
+                DevMode.Reply(UnlockProtocol.UNAVAILABLE)
+            }
+        }
+        val response = Message.obtain(null, UnlockProtocol.RESULT).apply {
+            arg1 = reply.status
+            arg2 = msg.arg2
+            if (reply.status == UnlockProtocol.GRANTED) {
+                data = Bundle().apply { putLong(UnlockProtocol.DEADLINE_KEY, reply.deadline) }
+            }
+        }
+        // A lost reply or later uninstall does not own/revoke an admitted Store session.
+        try { client.send(response) } catch (_: RemoteException) {}
+    }
+
+    private fun trustedCaller(uid: Int): Boolean = try {
+        val pm = packageManager
+        if (uid <= 0 || uid == Process.myUid() ||
+            UserHandle.getUserHandleForUid(uid) != Process.myUserHandle() ||
+            checkPermission(UnlockProtocol.PERMISSION, -1, uid) != PackageManager.PERMISSION_GRANTED ||
+            pm.getPackagesForUid(uid)?.singleOrNull() != UnlockProtocol.PACKAGE ||
+            pm.getApplicationInfo(UnlockProtocol.PACKAGE, 0).uid != uid
+        ) {
+            false
+        } else {
+            val callerSigner = pm.getPackageInfo(
+                UnlockProtocol.PACKAGE, PackageManager.GET_SIGNING_CERTIFICATES
+            ).signingInfo?.apkContentsSigners?.singleOrNull()
+            val storeSigner = pm.getPackageInfo(
+                packageName, PackageManager.GET_SIGNING_CERTIFICATES
+            ).signingInfo?.apkContentsSigners?.singleOrNull()
+            callerSigner != null && storeSigner != null &&
+                MessageDigest.isEqual(callerSigner.toByteArray(), storeSigner.toByteArray())
+        }
+    } catch (_: Exception) {
+        false
+    }
+}
+
+/** Internal elapsed-realtime wakeup. It can only reconcile; it never admits a request. */
+class DeveloperUnlockExpiryReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val pending = goAsync()
+        val app = context.applicationContext
+        Thread {
+            try {
+                DevMode.reconcile(app)
+            } catch (e: RuntimeException) {
+                Log.w("StoreDeveloperSession", "Could not reconcile developer session", e)
+            } finally {
+                pending.finish()
+            }
+        }.start()
+    }
 }

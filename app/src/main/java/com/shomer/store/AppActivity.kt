@@ -11,6 +11,8 @@ import com.shomer.store.core.Entry
 import com.shomer.store.core.Policy
 import com.shomer.store.core.Verifier
 import com.shomer.store.ui.AppActions
+import com.shomer.store.ui.AppDetailLoad
+import com.shomer.store.ui.classifyAppDetail
 import com.shomer.store.ui.Bg
 import com.shomer.store.ui.ListScreen
 import com.shomer.store.ui.Row
@@ -21,6 +23,8 @@ class AppActivity : ListScreen() {
 
     private lateinit var pkg: String
     private lateinit var actions: AppActions
+    private var loadGeneration = 0L
+    private var installProgress: Pair<Int, String?>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -32,28 +36,53 @@ class AppActivity : ListScreen() {
 
     override fun onResume() {
         super.onResume()
-        load()
+        if (::pkg.isInitialized && !isFinishing) load()
     }
 
     private fun load() {
+        val generation = ++loadGeneration
         Bg.run(this, { Catalog.entry(this, pkg)?.let { it to info(it) } }) { res ->
-            val pair = res.getOrNull()
-            if (pair == null) {
-                header.text = pkg
-                showRows(listOf(Row("Not installed and not in the releases")), 0)
-            } else {
-                val (e, infoRows) = pair
-                header.text = e.label
-                showRows(infoRows + actions.rows(e))
+            if (generation != loadGeneration) return@run
+            when (val details = classifyAppDetail(res)) {
+                AppDetailLoad.Missing -> {
+                    header.text = pkg
+                    showRows(listOf(Row("Not installed and not in the releases")), 0)
+                }
+                AppDetailLoad.Failed -> {
+                    header.text = pkg
+                    showRows(
+                        listOf(Row("Could not load app details", "OK to retry", onClick = ::retryLoad)),
+                        0,
+                    )
+                }
+                is AppDetailLoad.Found -> {
+                    val (e, infoRows) = details.value
+                    header.text = e.label
+                    showRows(infoRows.mapIndexed { index, row ->
+                        if (index == 0) withInstallProgress(row) else row
+                    } + actions.rows(e))
+                }
             }
         }
     }
 
+    private fun retryLoad() {
+        showRows(listOf(Row("Loading app details…")), 0)
+        load()
+    }
+
     /** Install progress on the app's card at the top. */
     private fun showProgress(progress: Int?, line: String?) {
+        installProgress = progress?.let { it to line }
         val top = adapter.rowAt(0) ?: return
-        adapter.update(0, if (progress == null) top.copy(subtitle = pkg, progress = null)
-            else top.copy(subtitle = line, progress = progress))
+        if (top.subtitle != pkg && top.progress == null) return
+        adapter.update(0, withInstallProgress(top))
+    }
+
+    private fun withInstallProgress(row: Row): Row {
+        val active = installProgress
+        return if (active == null) row.copy(subtitle = pkg, progress = null)
+        else row.copy(subtitle = active.second, progress = active.first)
     }
 
     /** Detail lines (run off the main thread: sizes take a moment). */
@@ -84,8 +113,11 @@ class AppActivity : ListScreen() {
         try {
             val ssm = getSystemService(StorageStatsManager::class.java)
             val s = ssm.queryStatsForPackage(StorageManager.UUID_DEFAULT, pkg, Process.myUserHandle())
-            val total = s.appBytes + s.dataBytes + s.cacheBytes
-            return "${fmt(total)} (app ${fmt(s.appBytes)}, data ${fmt(s.dataBytes)}, cache ${fmt(s.cacheBytes)})"
+            // Android already includes cache in dataBytes. Show three disjoint components.
+            val cache = s.cacheBytes.coerceIn(0L, s.dataBytes)
+            val data = s.dataBytes - cache
+            val total = s.appBytes + s.dataBytes
+            return "${fmt(total)} (app ${fmt(s.appBytes)}, data ${fmt(data)}, cache ${fmt(cache)})"
         } catch (e: Exception) {
             // Without PACKAGE_USAGE_STATS only the APK size is known.
             val path = Verifier.installedInfo(this, pkg)?.applicationInfo?.sourceDir ?: return null

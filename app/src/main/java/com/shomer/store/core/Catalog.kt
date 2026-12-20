@@ -41,7 +41,8 @@ object Catalog {
 
     fun build(context: Context, showSystem: Boolean): List<Entry> {
         val pm = context.packageManager
-        val byPkg = releases.associateBy { it.packageName }
+        val releaseSnapshot = releases
+        val byPkg = releaseSnapshot.associateBy { it.packageName }
         val out = linkedMapOf<String, Entry>()
         val installed = pm.getInstalledPackages(PackageManager.MATCH_UNINSTALLED_PACKAGES).filter {
             (it.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_INSTALLED != 0
@@ -61,7 +62,7 @@ object Catalog {
                 state = rel?.let { Updater.state(context, it) },
             )
         }
-        for (rel in releases) {
+        for (rel in releaseSnapshot) {
             if (rel.packageName in out) continue
             out[rel.packageName] = Entry(
                 packageName = rel.packageName,
