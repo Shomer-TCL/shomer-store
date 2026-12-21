@@ -20,8 +20,8 @@ import com.shomer.store.dpad.MenuKeyPress
 /**
  * Base screen: a title (with optional tab pills and a status line), one list of cards,
  * and a footer naming the soft keys. Left soft key / Menu opens [onMenu]; Up/Down move
- * one card; Left/Right go to [onLeftRight]. While [keysBlocked] every key is swallowed
- * (an install in progress shows on its card instead of in a dialog).
+ * one card; Left/Right go to [onLeftRight]; the right soft key is Back. While [keysBlocked] every
+ * key but Back and the right soft key is swallowed (an install in progress shows on its card instead of in a dialog).
  */
 abstract class ListScreen : Activity() {
 
@@ -141,7 +141,25 @@ abstract class ListScreen : Activity() {
     /** Left/Right on this screen; return true when handled. */
     protected open fun onLeftRight(event: KeyEvent): Boolean = false
 
+    /** The right soft key went down on this screen, so its release counts as Back. */
+    private var softRightDown = false
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_SOFT_RIGHT) {
+            // The right soft key is Back, also while an install runs.
+            when (event.action) {
+                KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) softRightDown = true
+                KeyEvent.ACTION_UP -> {
+                    val press = softRightDown && !event.isCanceled
+                    softRightDown = false
+                    if (press) {
+                        @Suppress("DEPRECATION")
+                        onBackPressed()
+                    }
+                }
+            }
+            return true
+        }
         // Back may leave an inline installation running; keep all other actions blocked here.
         if (keysBlocked && event.keyCode != KeyEvent.KEYCODE_BACK) return true
         if (ListKeys.step(list, currentFocus, event)) return true

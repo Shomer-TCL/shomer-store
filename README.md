@@ -8,7 +8,7 @@ The app store and installer for Shomer phones (TCL Flip 2, Android 11). Package 
 - Only installs APKs signed with the allowed certificate (any package name; the key decides). Refuses downgrades. "Install from file" (a D-pad file picker) follows the same rules.
 - Updates are optional, except: if any newer release of an installed app is marked `[force]`, the store installs the latest one silently.
 - Blocks other installation routes by default. A guard removes anything that doesn't pass, including during a temporary authorized developer session.
-- 100% D-pad: Up/Down to move, Left/Right to switch tabs, OK to open, hold OK for actions, left soft key for the menu, Back to go back.
+- 100% D-pad: Up/Down to move, Left/Right to switch tabs, OK to open, hold OK for actions, left soft key for the menu, Back or the right soft key to go back.
 
 ## Releases
 
