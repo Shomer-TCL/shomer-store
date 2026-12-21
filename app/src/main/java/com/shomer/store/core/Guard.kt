@@ -63,12 +63,15 @@ object Guard {
         policy.setEnabled(pkg, false)
     }
 
-    /** Arms the next sweep (inexact, also while idle). Each sweep arms the next one. */
+    /**
+     * Arms the next sweep (inexact, also while idle). Each sweep arms the next one. The alarm does not wake
+     * the phone: a sweep due while it sleeps runs when it next wakes, and installs are caught by PACKAGE_ADDED.
+     */
     fun schedule(context: Context) {
         val am = context.getSystemService(AlarmManager::class.java)
         val pi = PendingIntent.getBroadcast(
             context, 7, Intent(context, SweepReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + SWEEP_MS, pi)
+        am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + SWEEP_MS, pi)
     }
 }

@@ -44,7 +44,7 @@ Signing (env vars): `STORE_KEYSTORE`, `STORE_KEYSTORE_PASSWORD`, `STORE_KEY_ALIA
 
 - Sets user restrictions `no_install_apps`, `no_install_unknown_sources(_globally)` and `no_debugging_features`, and turns `adb_enabled` off (best-effort). In normal locked operation its own installer may briefly lift install restrictions for its sessions.
 - There is no Store PIN enrollment or developer menu. The future authenticated companion can request the same limited Store-operated install/ADB policy for one expiry-bounded session; see the [companion contract](../README.md#private-developer-session-companion-contract). Do not deploy the interface with shared debug or public test signing keys. Firmware and OS-level Developer Options are unchanged.
-- **Guard:** on every package add/replace, and every 10 minutes, any app that is not a system app and not signed with the allowed cert is force-stopped and uninstalled (hidden and disabled if uninstall fails). **This includes any TCL or carrier apps preloaded in /data**: move them to /system or add them to the system image.
+- **Guard:** on every package add/replace, and every 10 minutes while the phone is awake, any app that is not a system app and not signed with the allowed cert is force-stopped and uninstalled (hidden and disabled if uninstall fails). **This includes any TCL or carrier apps preloaded in /data**: move them to /system or add them to the system image.
 - Checks for updates every 3 hours and after boot. If any newer release of an installed app is marked `[force]`, it installs the latest one silently.
 
 ## 6. Checklist for the ROM
