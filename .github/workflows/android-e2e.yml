@@ -40,6 +40,10 @@ jobs:
         run: |
           sudo chown root:"$(id -gn)" /dev/kvm
           sudo chmod 0660 /dev/kvm
+      - name: Free runner disk for the emulator
+        # The emulator needs about 7.4 GB for its default data partition; runners now
+        # have 4-7 GB free. Drop preinstalled toolchains this job never uses.
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost "$AGENT_TOOLSDIRECTORY/CodeQL"; df -h /
       - name: Verify safe offline startup and owner status on Android 11
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
@@ -47,7 +51,7 @@ jobs:
           arch: x86_64
           target: default
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -partition-size 2048  # data disk 2 GB: current runners lack room for the 6 GB default
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: python3 scripts/android-e2e.py
       - name: Keep failure diagnostics
         if: failure()
