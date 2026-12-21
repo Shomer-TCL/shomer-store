@@ -16,7 +16,7 @@ import com.shomer.store.dpad.OkHoldTracker
 
 /**
  * A key-driven list dialog used for menus and confirmations. Picking a row closes the
- * dialog first, then runs the row's action. Back or the left soft key closes it.
+ * dialog first, then runs the row's action. Back or either soft key closes it.
  */
 class ListDialog(context: Context, private val heading: String?, private val rows: List<Row>) :
     Dialog(context, R.style.StoreDialog) {
@@ -77,6 +77,10 @@ class ListDialog(context: Context, private val heading: String?, private val row
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_SOFT_RIGHT) {
+            // Same as the left soft key: close on release of our own press.
+            return dismissPress.onOkKey(event, onClick = ::dismiss, onHold = null)
+        }
         if (ListKeys.step(list, currentFocus, event)) return true
         if (DpadKeys.isMenu(event.keyCode)) {
             return dismissPress.onOkKey(event, onClick = ::dismiss, onHold = null)

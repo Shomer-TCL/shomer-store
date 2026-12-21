@@ -5,6 +5,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
+import java.util.concurrent.ConcurrentHashMap
 
 /** What the lists show: every app from the releases, plus every installed app. */
 class Entry(
@@ -25,6 +26,10 @@ object Catalog {
     @Volatile var releases: List<AppReleases> = emptyList()
     @Volatile var releasesError: String? = null
     @Volatile var fetchedAt: Long = 0
+
+    /** An installed app's label and icon, kept until the app is updated or the language changes. */
+    private class Look(val updated: Long, val locales: String, val label: String, val icon: Drawable)
+    private val looks = ConcurrentHashMap<String, Look>()
 
     /** Network: refresh the release list (call off the main thread). */
     fun refresh() {
@@ -73,10 +78,19 @@ object Catalog {
         val system = ai.flags and ApplicationInfo.FLAG_SYSTEM != 0
         if (system && !showSystem && rel == null) return null
         val pm = context.packageManager
+        val locales = context.resources.configuration.locales.toLanguageTags()
+        val look = looks[pi.packageName]?.takeIf { it.updated == pi.lastUpdateTime && it.locales == locales }
+            ?: Look(
+                pi.lastUpdateTime,
+                locales,
+                ai.loadLabel(pm).toString(),
+                runCatching { ai.loadIcon(pm) }.getOrNull() ?: genericIcon(context),
+            ).also { looks[pi.packageName] = it }
         return Entry(
             packageName = pi.packageName,
-            label = ai.loadLabel(pm).toString(),
-            icon = runCatching { ai.loadIcon(pm) }.getOrNull() ?: genericIcon(context),
+            label = look.label,
+            // Each list gets its own copy: one Drawable must not sit in two views at once.
+            icon = look.icon.constantState?.newDrawable(context.resources) ?: look.icon,
             installedVersion = pi.versionName ?: "",
             system = system,
             releases = rel,
