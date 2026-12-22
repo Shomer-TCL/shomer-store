@@ -1,0 +1,66 @@
+name: Release APK (unsigned)
+
+# Manual only. Builds the release APK and attaches it, unsigned or with a throwaway/dev
+# signature, to a new DRAFT release. The APK is signed with the production key off CI, where the
+# key stays; the draft's asset is then replaced with the signed APK and the release published.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag the release will get when it is published
+        default: 'v0.1.0'
+      title:
+        description: Release title
+        default: '0.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  release-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: 'platform-tools platforms;android-36'
+      - uses: gradle/actions/wrapper-validation@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+      - name: Generate the runner-only debug key
+        run: |
+          mkdir -p "$HOME/.android"
+          test ! -e "$HOME/.android/debug.keystore"
+          keytool -genkeypair -storetype JKS -keystore "$HOME/.android/debug.keystore" \
+            -storepass android -keypass android -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 7 -dname 'CN=Ephemeral Android CI'
+      - name: Build the release APK
+        run: |
+          ./gradlew --no-daemon :app:assembleRelease
+      - name: Attach the APK to a draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          TITLE: ${{ inputs.title }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob globstar
+          apks=(app/build/outputs/apk/release/*.apk)
+          [ "${#apks[@]}" -eq 1 ] || { echo "Expected exactly one APK, found: ${apks[*]:-none}" >&2; exit 1; }
+          apk="${apks[0]}"
+          ls -l "$apk"
+          api="https://api.github.com/repos/$GITHUB_REPOSITORY"
+          body=$(jq -n --arg t "$TAG" --arg n "$TITLE" --arg c "$GITHUB_SHA" \
+            '{tag_name: $t, name: $n, target_commitish: $c, body: "First release.", draft: true, prerelease: false}')
+          id=$(curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$api/releases" -d "$body" | jq -r .id)
+          curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/vnd.android.package-archive" \
+            --data-binary @"$apk" "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$id/assets?name=$(basename "$apk")" >/dev/null
+          echo "Draft release $id for $GITHUB_SHA has $(basename "$apk")"
