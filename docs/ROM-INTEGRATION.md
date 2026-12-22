@@ -36,7 +36,7 @@ After a factory reset, (a) runs again; (b) has to be done again.
 | `STORE_ALLOWED_CERT_SHA256` | SHA-256 of the cert every installable APK must carry (lower-case hex, no colons). Empty = the store's own cert. For the ROM build, leave empty and sign the store with the production key, or set the production cert's hash. |
 | `STORE_RELEASES_REPO` | Where releases come from. Default `Shomer-TCL/releases`. |
 | `STORE_INDEX_PUBKEY` | Base64 EC P-256 public key for the signed `index.json`. Empty = read GitHub releases directly. |
-| `STORE_PROTECTED_PACKAGES` | Core apps that can't be uninstalled, disabled, hidden or force-stopped. Holds the stock TCL Flip 2 names (from the stock super inventory): launcher `com.android.launcher3`, dialer `com.android.dialer` + `com.android.server.telecom`, messages `com.android.mms`, keyboard `com.iqqijni.dvt912key`, settings `com.android.settings`, setup wizard `com.hoperun.setupwizard`, contacts `com.android.contacts`, plus the system core (android, phone, systemui, providers, permissioncontroller, networkstack, bluetooth, nfc). Add any core app a new ROM swaps in. |
+| `STORE_PROTECTED_PACKAGES` | Core apps that can't be uninstalled, disabled, hidden or force-stopped. Holds the Shomer core apps: store `com.shomer.store`, settings `com.shomer.settings`, car `com.shomer.aare`, phone `com.shomer.phone`, messages `com.shomer.messages`, contacts `com.shomer.contacts`, launcher `com.shomer.launcher`, keyboard `com.shomer.keyboard`, camera `com.shomer.camera`, clock `com.shomer.clock`, plus the system core (android, phone, systemui, stock Settings `com.android.settings`, providers, permissioncontroller, networkstack, telecom, bluetooth, nfc). Stock Settings stays protected because Android still opens some of its screens. The stock apps the Shomer ones replace (launcher3, dialer, mms, contacts, the stock keyboard, the setup wizard) are not in the list: the store re-enables and unhides every protected package, which would bring them back. Add any core app a new ROM swaps in. |
 
 Signing (env vars): `STORE_KEYSTORE`, `STORE_KEYSTORE_PASSWORD`, `STORE_KEY_ALIAS`, `STORE_KEY_PASSWORD`. Without them the build uses the Android debug key (dev only). Sign the production build offline, on a machine that holds the key. The key never goes into this repo or into CI.
 
@@ -52,6 +52,6 @@ Signing (env vars): `STORE_KEYSTORE`, `STORE_KEYSTORE_PASSWORD`, `STORE_KEY_ALIA
 - [ ] APK in `/system/priv-app/ShomerStore/`, signed with the production key
 - [ ] privapp XML in `/system/etc/permissions/`
 - [ ] device owner set (pre-seeded files or adb)
-- [ ] protected list matches the ROM's core apps (stock names are in; recheck if the new ROM replaces any)
+- [ ] protected list matches the ROM's core apps (the Shomer names are in; recheck if the ROM adds or swaps a core app)
 - [ ] no third-party apps left in /data (the guard will remove them)
 - [ ] remove or disable any other installer UI (e.g. the stock package installer's launcher entry) if wanted
