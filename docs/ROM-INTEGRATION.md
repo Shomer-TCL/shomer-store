@@ -7,6 +7,8 @@ Target: TCL Flip 2, Android 11 (API 30). None of this has been tried on a phone 
 - Put the APK at `/system/priv-app/ShomerStore/ShomerStore.apk` (dir 0755, file 0644, context `u:object_r:system_file:s0`).
 - It must be signed with the **production key**, the same key as every other Shomer app. The store only installs APKs signed with the certificate set at build time (see 4).
 - The store is `persistent` and restarts itself; it is the only installer on the phone.
+- Because it is a persistent system app, Android refuses every update of the store itself ("Persistent apps are not updateable"). A new store version reaches the phone only in a ROM build; the store does not offer its own updates (or those of any other persistent system app).
+- TCL's stock framework also refuses every install after boot while `sys.system_server.install.enable=1` (vendor `build.prop`); the error shows as "INSTALL_FAILED_INSUFFICIENT_STORAGE: Failed rename". The ROM must set it to `0` and make `def_allow_install_app` true (framework overlay) or Settings.System `install_enable` 0.
 
 ## 2. Privileged permissions
 

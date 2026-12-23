@@ -1,6 +1,7 @@
 package com.shomer.store.core
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.util.Log
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -22,11 +23,23 @@ object Updater {
         val installedVersionName: String?,
         val installedVersionCode: Long?,
         val newer: List<Release>,
+        /**
+         * The installed app is a persistent system app (like the store itself on the Shomer ROM).
+         * Android refuses to update those ("Persistent apps are not updateable"), so newer releases
+         * are not offered; they come with the next ROM build.
+         */
+        val romOnly: Boolean = false,
     ) {
         val installed: Boolean get() = installedVersionName != null
-        val hasUpdate: Boolean get() = installed && newer.isNotEmpty()
+        val hasUpdate: Boolean get() = installed && newer.isNotEmpty() && !romOnly
         val forced: Boolean get() = hasUpdate && newer.any { it.force }
+        /** Newer releases exist but can only arrive with a ROM build. */
+        val romUpdate: Boolean get() = installed && newer.isNotEmpty() && romOnly
     }
+
+    /** Android won't update a persistent system app (PackageManagerService: "Persistent apps are not updateable"). */
+    fun isRomOnly(appFlags: Int): Boolean =
+        appFlags and ApplicationInfo.FLAG_SYSTEM != 0 && appFlags and ApplicationInfo.FLAG_PERSISTENT != 0
 
     fun state(context: Context, apps: AppReleases): State {
         val pi = Verifier.installedInfo(context, apps.packageName)
@@ -36,7 +49,7 @@ object Updater {
         val newer = apps.releases.filter { r ->
             if (r.versionCode != null) r.versionCode > code else Versions.compare(r.versionName, name) > 0
         }
-        return State(apps, name, code, newer)
+        return State(apps, name, code, newer, isRomOnly(pi.applicationInfo?.flags ?: 0))
     }
 
     /** Downloads, verifies and installs one release. Throws [Verifier.Rejected] or returns the outcome. */

@@ -47,6 +47,9 @@ class AppActions(
                 out += Row("Choose version…", "${newer.size} newer versions", onClick = { chooseVersion(newer, e.label) })
             }
         }
+        if (e.state?.romUpdate == true && rel != null) {
+            out += Row("Comes with the ROM", "${rel.latest.versionName} is out. Android can't update this built-in app; the next ROM build brings it.")
+        }
         if (!e.installed) return out
 
         if (activity.packageManager.getLaunchIntentForPackage(e.packageName) != null && e.packageName != self) {
