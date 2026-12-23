@@ -52,7 +52,7 @@ class AppActions(
         }
         if (!e.installed) return out
 
-        if (activity.packageManager.getLaunchIntentForPackage(e.packageName) != null && e.packageName != self) {
+        if (openIntent(e.packageName) != null) {
             out += Row("Open", onClick = { open(e.packageName) })
         }
         if (!protected && !e.system) {
@@ -180,10 +180,18 @@ class AppActions(
         ListDialog(activity, "$heading: $text", listOf(Row("OK", onClick = {}))).show()
     }
 
+    /** The app's own start screen, or null when there is none or [OpenRules] keeps it closed. */
+    private fun openIntent(pkg: String): Intent? {
+        val pm = activity.packageManager
+        val intent = pm.getLaunchIntentForPackage(pkg) ?: return null
+        val screen = intent.resolveActivityInfo(pm, 0)
+        return intent.takeIf { OpenRules.mayOpen(pkg, screen?.packageName, screen?.targetActivity ?: screen?.name, activity.packageName) }
+    }
+
     private fun open(pkg: String) {
         if (!screenOpen()) return
         try {
-            val intent = activity.packageManager.getLaunchIntentForPackage(pkg)
+            val intent = openIntent(pkg)
             if (intent == null) {
                 message("Can't open app", "This app is no longer available to open.")
                 refresh()

@@ -125,6 +125,87 @@ def choose_safe_menu_item(label):
     raise RuntimeError(f"Refusing to activate a row without exact focus on {label!r}")
 
 
+def shot(name):
+    adb("shell", "screencap", "-p", "/sdcard/shomer-shot.png")
+    adb("pull", "/sdcard/shomer-shot.png", str(OUT / f"{name}.png"))
+
+
+def titles():
+    return [text(n) for n in ui().iter("node")
+            if n.get("package") == PACKAGE and n.get("resource-id", "").endswith("/row_title")]
+
+
+def focus_app(label):
+    """Walk down the app list with the D-pad until the row with exactly this name has the focus."""
+    until("the app list", lambda: len(titles()) > 1)
+    for _ in range(90):
+        if label in titles():
+            for _ in range(12):
+                if focused_row(label):
+                    return
+                key("DPAD_DOWN")
+        else:
+            key("DPAD_DOWN", "DPAD_DOWN", "DPAD_DOWN")
+    raise RuntimeError(f"Could not reach {label!r} in the app list")
+
+
+def hold_ok():
+    adb("shell", "input", "keyevent", "--longpress", "KEYCODE_DPAD_CENTER")
+    until("the hold-OK menu", lambda: text_visible("Clear cache") or text_visible("Open"))
+
+
+def focused_package():
+    found = re.search(r"mCurrentFocus=Window\{\S+ \S+ ([\w.]+)/", adb("shell", "dumpsys", "window"))
+    return found.group(1) if found else ""
+
+
+def stock_settings_cannot_be_opened():
+    adb("shell", "wm", "size", "240x320")
+    adb("shell", "wm", "density", "160")
+    time.sleep(3)
+    launch(ACTIVITY)
+
+    focus_app("Contacts")
+    hold_ok()
+    shot("store-1-contacts-menu")
+    if "Open" not in titles():
+        raise RuntimeError("Another app lost its Open row")
+    for _ in range(4):
+        if focused_row("Open"):
+            break
+        key("DPAD_DOWN")
+    if not focused_row("Open"):
+        raise RuntimeError("Could not focus Open")
+    key("DPAD_CENTER")
+    until("Contacts opens from the Store", lambda: focused_package() not in {"", PACKAGE}, 30)
+    launch(ACTIVITY)
+
+    focus_app("Settings")
+    shot("store-2-list-settings")
+    hold_ok()
+    shot("store-3-settings-menu")
+    if "Open" in titles():
+        raise RuntimeError("The hold-OK menu still opens the stock Settings")
+    key("BACK")
+    until("the list again", lambda: focused_row("Settings"))
+    key("DPAD_CENTER")
+    until("the app page", lambda: any(text(n) == "com.android.settings" for n in ui().iter("node")))
+    shot("store-4-settings-page")
+    seen = set()
+    for _ in range(25):
+        now = titles()
+        seen.update(now)
+        if focused_row("Permissions"):
+            break
+        key("DPAD_DOWN")
+    shot("store-5-settings-page-end")
+    if "Permissions" not in seen or "Open" in seen:
+        raise RuntimeError(f"The app page of the stock Settings is wrong: {sorted(seen)}")
+    if focused_package() != PACKAGE:
+        raise RuntimeError("Something left the Store")
+    print("PASS: stock Settings has no Open in the hold-OK menu or on its page; Contacts still opens.")
+
+
 def owner_is_no():
     root = ui()
     for node in root.iter("node"):
@@ -167,6 +248,7 @@ def main():
     guard = adb("logcat", "-d", "-s", "ShomerGuard:W")
     if re.search(r"removing\s+\S+|uninstall\s+\S+\s+refused", guard, re.I):
         raise RuntimeError(f"The idle guard hit an unexpected removal branch:\n{guard}")
+    stock_settings_cannot_be_opened()
     check_crash(PACKAGE)
     print("PASS: offline unprivileged catalog, device-owner status and display preference; no install policy exercised.")
 
