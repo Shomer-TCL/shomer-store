@@ -142,13 +142,13 @@ def focus_app(label):
     still = 0
     for _ in range(60):
         before = titles()
-        key("DPAD_UP", "DPAD_UP")
-        time.sleep(0.3)
+        adb("shell", "input", "keyevent", *["KEYCODE_DPAD_UP"] * 12)
+        time.sleep(0.5)
         still = still + 1 if titles() == before else 0
         if still == 3:
             break
     seen = []
-    for _ in range(45):
+    for _ in range(120):
         now = titles()
         seen += [t for t in now if t not in seen]
         if label in now:
