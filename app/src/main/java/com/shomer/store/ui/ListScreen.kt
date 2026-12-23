@@ -47,6 +47,8 @@ abstract class ListScreen : Activity() {
     private fun d(v: Float) = Ui.dp(this, v)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // before any content, so TCL's MenuBar is never added
+        com.shomer.store.TclMenuBar.beforeContent(this)
         super.onCreate(savedInstanceState)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
