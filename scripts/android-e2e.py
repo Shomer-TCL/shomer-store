@@ -138,15 +138,22 @@ def titles():
 def focus_app(label):
     """Walk down the app list with the D-pad until the row with exactly this name has the focus."""
     until("the app list", lambda: len(titles()) > 1)
-    for _ in range(90):
-        if label in titles():
-            # The steps of three can jump past a row that is still on the screen, so look both ways.
-            for direction in ["DPAD_DOWN"] * 6 + ["DPAD_UP"] * 14:
+    seen = []
+    for _ in range(45):
+        now = titles()
+        seen += [t for t in now if t not in seen]
+        if label in now:
+            # The steps of two can jump past a row that is still on the screen, so look both ways.
+            for direction in ["DPAD_DOWN"] * 5 + ["DPAD_UP"] * 12:
                 if focused_row(label):
                     return
                 key(direction)
+                time.sleep(0.3)
         else:
-            key("DPAD_DOWN", "DPAD_DOWN", "DPAD_DOWN")
+            key("DPAD_DOWN", "DPAD_DOWN")
+            time.sleep(0.3)
+    print("rows seen:", seen, flush=True)
+    shot("store-not-found")
     raise RuntimeError(f"Could not reach {label!r} in the app list")
 
 
