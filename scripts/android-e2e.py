@@ -138,6 +138,15 @@ def titles():
 def focus_app(label):
     """Walk down the app list with the D-pad until the row with exactly this name has the focus."""
     until("the app list", lambda: len(titles()) > 1)
+    # An earlier step may have left the list far down, so go to the top first.
+    still = 0
+    for _ in range(60):
+        before = titles()
+        key("DPAD_UP", "DPAD_UP")
+        time.sleep(0.3)
+        still = still + 1 if titles() == before else 0
+        if still == 3:
+            break
     seen = []
     for _ in range(45):
         now = titles()
