@@ -19,7 +19,8 @@ import com.shomer.store.dpad.MenuKeyPress
 
 /**
  * Base screen: a title (with optional tab pills and a status line), one list of cards,
- * and a footer naming the soft keys. Left soft key / Menu opens [onMenu]; Up/Down move
+ * and a footer naming the soft keys (left: [footer], blank when the screen has no menu; a hint;
+ * right: Back). Left soft key / Menu opens [onMenu]; Up/Down move
  * one card; Left/Right go to [onLeftRight]; the right soft key is Back. While [keysBlocked] every
  * key but Back and the right soft key is swallowed (an install in progress shows on its card instead of in a dialog).
  */
@@ -30,6 +31,8 @@ abstract class ListScreen : Activity() {
     protected lateinit var tabBar: LinearLayout
     protected lateinit var footer: TextView
     protected lateinit var footerHint: TextView
+    /** Right soft key label: that key is Back on every screen. */
+    protected lateinit var footerRight: TextView
     protected lateinit var list: RecyclerView
     protected lateinit var adapter: RowAdapter
     private val menuPress = MenuKeyPress()
@@ -91,8 +94,12 @@ abstract class ListScreen : Activity() {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
+        footerRight = Ui.text(this, 12f, R.color.fg, bold = true).apply { text = "Back" }
         bar.addView(footer)
-        bar.addView(footerHint, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = d(8f) })
+        bar.addView(footerHint, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = d(8f); marginEnd = d(8f)
+        })
+        bar.addView(footerRight)
         root.addView(header)
         root.addView(tabBar)
         root.addView(subheader)

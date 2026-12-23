@@ -20,7 +20,7 @@ class PermissionsActivity : ListScreen() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pkg = intent.getStringExtra("pkg") ?: run { finish(); return }
-        footer.text = "Back"; footerHint.text = "OK: grant / revoke"
+        footer.text = ""; footerHint.text = "OK: grant / revoke"
         load()
     }
 

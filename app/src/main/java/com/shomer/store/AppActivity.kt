@@ -30,7 +30,7 @@ class AppActivity : ListScreen() {
         super.onCreate(savedInstanceState)
         pkg = intent.getStringExtra("pkg") ?: run { finish(); return }
         actions = AppActions(this, onProgress = { _, p, line -> showProgress(p, line) }) { load() }
-        footer.text = "Back"
+        footer.text = ""
         footerHint.text = "OK: do it"
     }
 
