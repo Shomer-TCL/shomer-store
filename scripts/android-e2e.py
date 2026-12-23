@@ -140,10 +140,11 @@ def focus_app(label):
     until("the app list", lambda: len(titles()) > 1)
     for _ in range(90):
         if label in titles():
-            for _ in range(12):
+            # The steps of three can jump past a row that is still on the screen, so look both ways.
+            for direction in ["DPAD_DOWN"] * 6 + ["DPAD_UP"] * 14:
                 if focused_row(label):
                     return
-                key("DPAD_DOWN")
+                key(direction)
         else:
             key("DPAD_DOWN", "DPAD_DOWN", "DPAD_DOWN")
     raise RuntimeError(f"Could not reach {label!r} in the app list")
