@@ -135,20 +135,19 @@ def titles():
             if n.get("package") == PACKAGE and n.get("resource-id", "").endswith("/row_title")]
 
 
-def focus_app(label):
+def focus_app(label, from_top=True):
     """Walk down the app list with the D-pad until the row with exactly this name has the focus."""
     until("the app list", lambda: len(titles()) > 1)
-    # An earlier step may have left the list far down, so go to the top first.
-    still = 0
-    for _ in range(60):
-        before = titles()
-        adb("shell", "input", "keyevent", *["KEYCODE_DPAD_UP"] * 12)
-        time.sleep(0.5)
-        still = still + 1 if titles() == before else 0
-        if still == 3:
-            break
+    if from_top:
+        # Another tab and back starts the list at its first row, wherever it was left.
+        key("DPAD_RIGHT")
+        time.sleep(2)
+        key("DPAD_LEFT")
+        time.sleep(3)
+        until("the app list again", lambda: len(titles()) > 1)
+    print("list starts at", titles()[:3], flush=True)
     seen = []
-    for _ in range(120):
+    for _ in range(180):
         now = titles()
         seen += [t for t in now if t not in seen]
         if label in now:
@@ -158,10 +157,14 @@ def focus_app(label):
                     return
                 key(direction)
                 time.sleep(0.3)
+        elif "Work Setup" in now:
+            break
         else:
             key("DPAD_DOWN", "DPAD_DOWN")
             time.sleep(0.3)
     print("rows seen:", seen, flush=True)
+    if not from_top:
+        return focus_app(label)
     shot("store-not-found")
     raise RuntimeError(f"Could not reach {label!r} in the app list")
 
@@ -197,7 +200,7 @@ def stock_settings_cannot_be_opened():
     until("Contacts opens from the Store", lambda: focused_package() not in {"", PACKAGE}, 30)
     launch(ACTIVITY)
 
-    focus_app("Settings")
+    focus_app("Settings", from_top=False)
     shot("store-2-list-settings")
     hold_ok()
     shot("store-3-settings-menu")
