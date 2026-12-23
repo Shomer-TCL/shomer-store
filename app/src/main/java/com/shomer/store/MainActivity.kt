@@ -47,7 +47,7 @@ class MainActivity : ListScreen() {
         tab = (savedInstanceState?.getInt(STATE_TAB) ?: 0).coerceIn(tabs.indices)
         pendingFocusPackage = savedInstanceState?.getString(STATE_FOCUSED_PACKAGE)
         actions = AppActions(this, onProgress = { pkg, p, line -> showProgress(pkg, p, line) }) { reload(network = false) }
-        header.text = "Shomer Store"
+        header.text = "Store"
         footer.text = "Menu"
         footerHint.text = "◀ ▶ tabs · hold OK: more"
         reload(network = true)
@@ -187,7 +187,7 @@ class MainActivity : ListScreen() {
         val p = prefs
         val last = p.getLong("lastCheck", 0)
         val lines = listOf(
-            Row("Shomer Store ${BuildConfig.VERSION_NAME}", "Build ${BuildConfig.VERSION_CODE}"),
+            Row("Store ${BuildConfig.VERSION_NAME}", "Build ${BuildConfig.VERSION_CODE}"),
             Row("Releases", BuildConfig.RELEASES_REPO + if (BuildConfig.INDEX_PUBKEY.isNotEmpty()) " (signed index)" else ""),
             Row("Device owner", if (Policy(this).isDeviceOwner) "Yes" else "No"),
             Row("Last update check", if (last == 0L) "Not yet" else DateFormat.getDateTimeInstance().format(Date(last))),
