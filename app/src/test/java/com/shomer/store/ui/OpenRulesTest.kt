@@ -18,6 +18,20 @@ class OpenRulesTest {
         assertFalse(OpenRules.mayOpen("com.example.shortcut", "com.example.shortcut", "com.android.settings.SubSettings", self))
     }
 
+    @Test fun duraSpeedAndTheLocationTestAppNeverOpen() {
+        for (pkg in listOf("com.mediatek.duraspeed", "com.mediatek.gnss.nonframeworklbs")) {
+            assertFalse(OpenRules.mayOpen(pkg, pkg, "$pkg.MainActivity", self))
+            assertFalse(OpenRules.mayOpen(pkg, null, null, self))
+            assertFalse(OpenRules.mayOpen("com.example.shortcut", pkg, "$pkg.MainActivity", self))
+        }
+    }
+
+    @Test fun wirelessEmergencyAlertsStillOpens() {
+        val pkg = "com.android.cellbroadcastreceiver"
+        assertTrue(OpenRules.mayOpen(pkg, pkg, "$pkg.CellBroadcastSettings", self))
+        assertTrue(OpenRules.mayOpen(pkg, null, null, self))
+    }
+
     @Test fun otherAppsStillOpen() {
         assertTrue(OpenRules.mayOpen("com.shomer.settings", "com.shomer.settings", "com.shomer.settings.MainActivity", self))
         assertTrue(OpenRules.mayOpen("com.example.app", null, null, self))

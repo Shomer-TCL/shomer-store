@@ -1,16 +1,23 @@
 package com.shomer.store.ui
 
 /**
- * Which apps may be started from the Store. The stock Settings app stays on the phone because Android
- * uses some of its screens, but it must not be a way around Shomer Settings, so the Store never opens it.
+ * Which apps may be started from the Store. The apps named here stay on the phone, but the Store never
+ * opens them:
+ * - the stock Settings app: Android uses some of its screens, but it must not be a way around Shomer Settings;
+ * - DuraSpeed: MediaTek's switch for limiting apps in the background;
+ * - MTK Non-Framework LBS: MediaTek's location test app.
  */
 object OpenRules {
-    private const val STOCK_SETTINGS = "com.android.settings"
+    private val KEPT_CLOSED = listOf(
+        "com.android.settings",
+        "com.mediatek.duraspeed",
+        "com.mediatek.gnss.nonframeworklbs",
+    )
 
     /** [screenPackage] and [screenClass] are where the app's start intent really lands, when known. */
     fun mayOpen(pkg: String, screenPackage: String?, screenClass: String?, self: String): Boolean =
-        pkg != self && !isStockSettings(pkg) && !isStockSettings(screenPackage) && !isStockSettings(screenClass)
+        pkg != self && listOf(pkg, screenPackage, screenClass).none(::keptClosed)
 
-    private fun isStockSettings(name: String?): Boolean =
-        name != null && (name == STOCK_SETTINGS || name.startsWith("$STOCK_SETTINGS."))
+    private fun keptClosed(name: String?): Boolean =
+        name != null && KEPT_CLOSED.any { name == it || name.startsWith("$it.") }
 }
