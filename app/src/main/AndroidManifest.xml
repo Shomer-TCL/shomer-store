@@ -6,6 +6,8 @@
         android:name="com.shomer.store.permission.REQUEST_DEVELOPER_SESSION"
         android:protectionLevel="signature" />
 
+    <permission android:name="com.shomer.store.permission.READ_PARENTAL_STATE" android:protectionLevel="signature" />
+
     <!-- Normal permissions -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -47,6 +49,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".OrdinaryParentalActivity" android:exported="false" />
+        <provider android:name=".core.OrdinaryParentalProvider"
+            android:authorities="com.shomer.store.parental" android:exported="true"
+            android:readPermission="com.shomer.store.permission.READ_PARENTAL_STATE"
+            android:writePermission="com.shomer.store.permission.READ_PARENTAL_STATE"
+            android:grantUriPermissions="false" />
         <activity android:name=".AppActivity" android:exported="false" />
         <activity android:name=".PermissionsActivity" android:exported="false" />
         <activity android:name=".FilePickerActivity" android:exported="false" />

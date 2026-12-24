@@ -115,11 +115,13 @@ abstract class ListScreen : Activity() {
             val on = i == selected
             tabBar.addView(Ui.text(this, 12f, if (on) R.color.accent_fg else R.color.dim, bold = on).apply {
                 text = name
-                setPadding(d(10f), d(3f), d(10f), d(4f))
+                setPadding(d(3f), d(3f), d(3f), d(4f))
+                gravity = Gravity.CENTER
+                maxLines = 1
                 background = Ui.pill(this@ListScreen, getColor(if (on) R.color.accent else R.color.bg),
                     if (on) null else getColor(R.color.chip))
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                .apply { marginEnd = d(4f) })
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { marginEnd = d(2f) })
         }
         tabBar.visibility = View.VISIBLE
     }

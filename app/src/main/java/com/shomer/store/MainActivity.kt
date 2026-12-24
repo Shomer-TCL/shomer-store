@@ -25,7 +25,7 @@ class MainActivity : ListScreen() {
         const val STATE_FOCUSED_PACKAGE = "store.focusedPackage"
     }
 
-    private val tabs = listOf("All", "Updates", "Installed")
+    private val tabs = listOf("All", "Updates", "Installed", "New")
     private var tab = 0
     private var entries: List<Entry> = emptyList()
     private var renderedPackages: List<String> = emptyList()
@@ -109,6 +109,7 @@ class MainActivity : ListScreen() {
     private fun visible(): List<Entry> = when (tab) {
         1 -> entries.filter { it.hasUpdate }
         2 -> entries.filter { it.installed }
+        3 -> entries.filter { !it.installed }
         else -> entries
     }
 
@@ -178,6 +179,7 @@ class MainActivity : ListScreen() {
                 showSystem = !showSystem
                 reload(network = false)
             }),
+            Row("Parental controls", onClick = { startActivity(Intent(this, OrdinaryParentalActivity::class.java)) }),
             Row("About", onClick = { about() }),
         )
         ListDialog(this, "Menu", rows).show()
