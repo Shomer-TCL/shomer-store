@@ -9,6 +9,9 @@ tmp=$(mktemp -d)
 javac -nowarn -source 8 -target 8 -cp "$jar" -d "$tmp/classes" "$here/Main.java"
 "$tools/d8" --min-api 30 --lib "$jar" --output "$tmp" $(find "$tmp/classes" -name '*.class')
 dex=$tmp/classes.dex
+mkdir "$tmp/agent"
+javac -nowarn -source 8 -target 8 -cp "$jar" -d "$tmp/agent" "$here/Agent.java"
+"$tools/d8" --min-api 30 --lib "$jar" --output "$out/agent.jar" $(find "$tmp/agent" -name '*.class')
 app() { # package label version code
   tmp=$(mktemp -d)
   cp "$dex" "$tmp/"

@@ -7,6 +7,7 @@ import json
 import pathlib
 import re
 import subprocess
+import sys
 import threading
 import time
 
@@ -31,27 +32,15 @@ def host(*cmd):
 
 
 # When the Store becomes the phone's owner it has Android stop adbd (part of the install lock; Android's own log shows
-# it), and the emulator's adb link doesn't get over that. So once "adb root" has started it, a small root script inside
-# the emulator fetches the commands from here itself, and adb isn't needed any more. Only these checks have it.
-AGENT = """echo $$ > /acct/cgroup.procs
-cd /data/local/tmp
-H=http://10.0.2.2:5701
-while true; do
-  curl -s -f -m 40 -D agent.head -o agent.cmd $H/next || { sleep 1; continue; }
-  id=$(grep -i '^x-id:' agent.head | tr -dc 0-9)
-  [ -n "$id" ] || continue
-  timeout 240 sh agent.cmd > agent.out 2>&1 < /dev/null
-  rc=$?
-  until curl -s -f -m 60 -o /dev/null --data-binary @agent.out "$H/done?id=$id&rc=$rc"; do sleep 1; done
-done
-"""
+# it), and the emulator's adb link doesn't get over that. So once "adb root" has started it, a small root program inside
+# the emulator (testapps/Agent.java) fetches the commands from here itself, and adb isn't needed any more. Only these checks have it.
 agent = None
 
 
 class Agent:
     def __init__(self):
         self.lock, self.last = threading.Condition(), 0
-        self.waiting, self.answers, self.files = None, {}, {}
+        self.waiting, self.answers = None, {}
         me = self
 
         class Talk(http.server.BaseHTTPRequestHandler):
@@ -64,13 +53,11 @@ class Agent:
                 self.wfile.write(data)
 
             def do_GET(self):
-                if self.path.startswith("/file/"):
-                    return self.reply(pathlib.Path(me.files[self.path[6:]]).read_bytes())
                 with me.lock:
                     me.lock.wait_for(lambda: me.waiting, 20)
                     job = me.waiting
                     if job:
-                        self.reply(job[1].encode(), X_Id=str(job[0]))
+                        self.reply(job[1], X_Id=str(job[0]))
                     else:
                         self.reply()
 
@@ -78,29 +65,29 @@ class Agent:
                 data = self.rfile.read(int(self.headers["Content-Length"]))
                 m = re.search(r"id=(\d+)&rc=(\d+)", self.path)
                 with me.lock:
-                    if m:
-                        me.answers[int(m[1])] = (int(m[2]), data)
-                        if me.waiting and me.waiting[0] == int(m[1]):
-                            me.waiting = None
-                        me.lock.notify_all()
-                    else:
-                        me.files[self.path[6:]] = data
+                    me.answers[int(m[1])] = (int(m[2]), data)
+                    if me.waiting and me.waiting[0] == int(m[1]):
+                        me.waiting = None
+                    me.lock.notify_all()
                 self.reply()
 
             def log_message(self, *args):
                 pass
         threading.Thread(target=http.server.ThreadingHTTPServer(("0.0.0.0", 5701), Talk).serve_forever, daemon=True).start()
 
-    def run(self, cmd, wait):
+    def ask(self, job, wait):
         with self.lock:
             self.last += 1
             n = self.last
-            self.waiting = (n, cmd)
+            self.waiting = (n, job)
             self.lock.notify_all()
             if not self.lock.wait_for(lambda: n in self.answers, wait):
                 self.waiting = None
-                raise subprocess.TimeoutExpired(cmd, wait)
-            rc, data = self.answers.pop(n)
+                raise subprocess.TimeoutExpired(str(job[:200]), wait)
+            return self.answers.pop(n)
+
+    def run(self, cmd, wait):
+        rc, data = self.ask(cmd.encode(), wait)
         return rc, data.decode(errors="replace")
 
     def adb(self, args, wait):
@@ -111,14 +98,14 @@ class Agent:
         if what == "logcat":
             return self.run("logcat " + " ".join(f"'{a}'" for a in rest), wait)
         if what == "push":
-            self.files["push"] = rest[0]
-            return self.run(f"curl -s -f -o '{rest[1]}' http://10.0.2.2:5701/file/push", wait)
+            rc, data = self.ask(f"PUSH {rest[1]}\n".encode() + pathlib.Path(rest[0]).read_bytes(), wait)
+            return rc, data.decode(errors="replace")
         if what == "pull":
-            self.files.pop("pull", None)
-            rc, out = self.run(f"curl -s -f -o /dev/null --data-binary '@{rest[0]}' http://10.0.2.2:5701/file/pull", wait)
-            if not rc:
-                pathlib.Path(rest[1]).write_bytes(self.files["pull"])
-            return rc, out
+            rc, data = self.ask(f"PULL {rest[0]}".encode(), wait)
+            if rc:
+                return rc, data.decode(errors="replace")
+            pathlib.Path(rest[1]).write_bytes(data)
+            return 0, ""
         raise ValueError(f"not without adb: {args}")
 
 
@@ -131,15 +118,15 @@ def host(*cmd):
 
 def without_adb():
     global agent
-    (OUT / "agent.sh").write_text(AGENT)
-    adb("push", str(OUT / "agent.sh"), "/data/local/tmp/agent.sh")
+    adb("push", str(APPS / "agent.jar"), "/data/local/tmp/agent.jar")
     new = Agent()
-    shell("setsid nohup sh /data/local/tmp/agent.sh >/data/local/tmp/agent.log 2>&1 </dev/null &")
+    shell("setsid nohup sh -c 'echo $$ > /acct/cgroup.procs; CLASSPATH=/data/local/tmp/agent.jar exec app_process /system/bin "
+          "com.shomer.test.Agent' >/data/local/tmp/agent.log 2>&1 </dev/null &")
     try:
-        rc, out = new.run("echo ready; id -u", 60)
+        rc, out = new.run("echo ready; id -u", 45)
     except subprocess.TimeoutExpired:
-        print(shell("cat /data/local/tmp/agent.log; ls -l /data/local/tmp /system/bin/curl; ps -ef | grep agent; "
-                    "curl -v -m 10 http://10.0.2.2:5701/next; ip addr; ip rule; ip route show table all"), flush=True)
+        print(shell("cat /data/local/tmp/agent.log; ls -l /data/local/tmp; ps -ef | grep -i agent; ip addr; ip route show table all; "
+                    "logcat -d -t 80"), flush=True)
         raise
     need(out.split() == ["ready", "0"], "the emulator fetches its commands itself, without adb")
     agent = new
@@ -425,6 +412,25 @@ def restart():
     shell("wm dismiss-keyguard")
 
 
+def link():
+    """Only the way the checks talk to the emulator: before and after the Store turns debugging off, and after a restart."""
+    prepare(())
+    need(shell("settings get global adb_enabled").strip() == "0", "the Store has turned USB debugging off")
+    print("adbd:", shell("getprop init.svc.adbd").strip(), "| adb devices:", host("adb", "devices").splitlines()[1:], flush=True)
+    for again in ("", " after a restart"):
+        src, back = APPS / f"{GAMES}-1.0.apk", OUT / "back.bin"
+        adb("push", str(src), "/data/local/tmp/there.bin")
+        adb("pull", "/data/local/tmp/there.bin", str(back))
+        need(back.read_bytes() == src.read_bytes(), "a file goes there and back unchanged" + again)
+        need(agent.run("exit 7", 20)[0] == 7, "a failed command says so" + again)
+        store()
+        need(field("screen_title") == "Store", "the Store opens and its screen can be read" + again)
+        shot("link" + again.replace(" ", "-"))
+        if not again:
+            restart()
+    print("PASS: the link.")
+
+
 def main():
     prepare((f"{GAMES}-1.0", f"{RADIO}-1.0", f"{MAPS}-1.0", f"{CAR}-9.9"))
     for pkg in (GAMES, RADIO, MAPS):
@@ -645,7 +651,7 @@ def main():
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
     try:
-        main()
+        link() if sys.argv[1:] == ["link"] else main()
     except Exception:
         try:
             base.shot("parental-failed")
