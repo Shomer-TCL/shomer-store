@@ -72,7 +72,7 @@ jobs:
           arch: x86_64
           target: default
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -wipe-data
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -wipe-data -logcat *:V -logcat-output ${{ github.workspace }}/smoke-out/guest-logcat.txt
           script: python3 scripts/parental-e2e.py
       - name: Keep pictures and diagnostics
         if: always()

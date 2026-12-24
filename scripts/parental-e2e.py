@@ -23,16 +23,46 @@ FIRST, SECOND, WRONG = "482915", "730264", "111222"
 PORT = 8099
 KEEP = """echo $$ > /acct/cgroup.procs
 while true; do
-  [ "$(getprop init.svc.adbd)" = running ] || setprop ctl.start adbd
+  [ "$(getprop init.svc.adbd)" = running ] || { echo "$(date +%T) adbd $(getprop init.svc.adbd): starting it"; setprop ctl.start adbd; }
   sleep 1
 done
 """
 
 
-def adb(*args, check=True):
+def host(*cmd):
+    try:
+        return subprocess.run(cmd, timeout=20, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout.strip()
+    except subprocess.TimeoutExpired:
+        return "no answer in 20 s"
+
+
+def reconnect(args):
+    """adb gave no answer. Says whether Android itself still runs, by ways that need no adbd (the emulator's own
+    console and its log written on this side), and then makes a new connection."""
+    print(f"NO ANSWER: adb {args}\n  adb devices: {host('adb', 'devices')}", flush=True)
+    print(f"  picture by the emulator's console: {host('adb', 'emu', 'screenrecord', 'screenshot', str(OUT.resolve()))}", flush=True)
+    log = pathlib.Path("smoke-out/guest-logcat.txt")
+    if log.exists():
+        size = log.stat().st_size
+        time.sleep(5)
+        print(f"  Android's log grew by {log.stat().st_size - size} bytes in 5 s; its end:", flush=True)
+        print("\n".join("    " + x for x in log.read_text(errors="replace").splitlines()[-12:]), flush=True)
+    host("adb", "kill-server")
+    host("adb", "start-server")
+    host("adb", "wait-for-device")
+    print("  after a new connection: " + host("adb", "shell", "uptime; date +%T; getprop init.svc.adbd; tail -5 /data/local/tmp/keep.log"), flush=True)
+
+
+def adb(*args, check=True, wait=60):
     """The Store turns USB debugging off as it should; a root loop on the emulator starts adbd again, so try again."""
     for attempt in range(12):
-        r = subprocess.run(["adb", *args], timeout=90, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        try:
+            r = subprocess.run(["adb", *args], timeout=wait, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        except subprocess.TimeoutExpired:
+            if attempt >= 3:
+                raise
+            reconnect(args)
+            continue
         if r.returncode and re.search(r"device offline|no devices|not found$|error: closed|device still", r.stdout.strip()) \
                 and "inaccessible" not in r.stdout:
             time.sleep(2)
@@ -46,8 +76,8 @@ def adb(*args, check=True):
 base.adb = adb
 
 
-def shell(cmd, check=False):
-    return adb("shell", cmd, check=check)
+def shell(cmd, check=False, wait=60):
+    return adb("shell", cmd, check=check, wait=wait)
 
 
 def shot(name):
@@ -273,8 +303,8 @@ def prepare(names):
 
     (OUT / "keep.sh").write_text(KEEP)
     adb("push", str(OUT / "keep.sh"), "/data/local/tmp/keep.sh")
-    shell("setsid nohup sh /data/local/tmp/keep.sh >/dev/null 2>&1 </dev/null &")
-    result = shell(f"dpm set-device-owner {STORE}/.core.AdminReceiver")
+    shell("setsid nohup sh /data/local/tmp/keep.sh >/data/local/tmp/keep.log 2>&1 </dev/null &")
+    result = shell(f"dpm set-device-owner {STORE}/.core.AdminReceiver", wait=25)
     print(result, flush=True)
     time.sleep(8)
     need(STORE in shell("dumpsys device_policy | grep -A4 'Device Owner'"), "the Store is device owner")

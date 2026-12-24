@@ -59,7 +59,7 @@ jobs:
             'https://api.github.com/repos/Shomer-TCL/releases/releases?per_page=100' > testapps-out/releases.json
       - name: Build the Launcher, Settings and Car
         run: |
-          mkdir -p phone-apks others
+          mkdir -p phone-apks others smoke-out
           for r in shomer-launcher shomer-settings AARE; do
             git clone -q --depth 1 -b "$OTHERS" "https://github.com/Shomer-TCL/$r" "others/$r"
           done
@@ -89,7 +89,7 @@ jobs:
           arch: x86_64
           target: default
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -logcat *:V -logcat-output ${{ github.workspace }}/smoke-out/guest-logcat.txt
           script: python3 scripts/phone-e2e.py
       - name: Keep pictures and diagnostics
         if: always()
