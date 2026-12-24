@@ -33,5 +33,6 @@ app com.shomer.test.games Games 2.0 2
 app com.shomer.test.radio Radio 1.0 1
 app com.shomer.test.radio Radio 2.0 2
 app com.shomer.test.maps Maps 1.0 1
+app com.shomer.test.notes Notes 1.0 1
 app com.shomer.aare Car 9.9 99
 ls -l "$out"

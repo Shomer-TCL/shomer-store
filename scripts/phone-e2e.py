@@ -1,0 +1,350 @@
+"""Parental controls with the real Store, Launcher, Car and Settings together on Android 11, all signed as the
+phone's own apps are (with the emulator's public platform key). The car's screen is Car's own, on a picture
+instead of the cable: what this can't show is a real car."""
+import importlib.util
+import pathlib
+import re
+import time
+
+spec = importlib.util.spec_from_file_location("p", pathlib.Path(__file__).with_name("parental-e2e.py"))
+p = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(p)
+adb, shell, key, until, ui, need, ok = p.adb, p.shell, p.key, p.until, p.ui, p.need, p.ok
+GAMES, RADIO, MAPS, CAR, STORE = p.GAMES, p.RADIO, p.MAPS, p.CAR, p.STORE
+NOTES, LAUNCHER, SETTINGS = "com.shomer.test.notes", "com.shomer.launcher", "com.shomer.settings"
+
+
+def shot(name):
+    p.base.shot("phone-" + name)
+
+
+# ---- the Launcher ------------------------------------------------------------------------------------------
+
+def name(node):
+    return node.get("content-desc") or node.get("text") or ""
+
+
+def seen(pkg):
+    return [name(n) for n in ui().iter("node") if n.get("package") == pkg and name(n)]
+
+
+def home():
+    key("HOME")
+    until("Home", lambda: {"Alerts", "Apps"} <= set(seen(LAUNCHER)), 40)
+    time.sleep(1)
+
+
+def drawer(find=None):
+    """Every name in the Apps pages. With [find], stops with that app focused."""
+    home()
+    key("SOFT_RIGHT")
+    until("the Apps pages", lambda: any(re.fullmatch(r"\d+ of \d+", t) for t in seen(LAUNCHER)))
+    names = set()
+    for _ in range(12):
+        time.sleep(0.8)
+        now = seen(LAUNCHER)
+        names.update(re.sub(r", (more than )?\d+ notifications?$", "", t) for t in now)
+        if find and any(re.match(find + r"(,|$)", t) for t in now):
+            focus(find)
+            return names
+        page = next((t for t in now if re.fullmatch(r"\d+ of \d+", t)), "1 of 1").split(" of ")
+        if page[0] == page[1]:
+            break
+        key("SOFT_RIGHT")
+    if find:
+        raise RuntimeError(f"No {find} in the Apps pages: {sorted(names)}")
+    return names
+
+
+def focus(label):
+    for _ in range(12):
+        nodes = [n for n in ui().iter("node") if n.get("package") == LAUNCHER]
+        box = lambda n: list(map(int, re.findall(r"-?\d+", n.get("bounds"))))
+        at = next((n for n in nodes if n.get("focused") == "true"), None)
+        to = next((n for n in nodes if re.match(label + r"(,|$)", n.get("content-desc", ""))), None)
+        if at is None or to is None:
+            time.sleep(0.5)
+            continue
+        if at is to:
+            return
+        a, b = box(at), box(to)
+        key("DPAD_DOWN" if b[1] - a[1] > 8 else "DPAD_UP" if a[1] - b[1] > 8 else "DPAD_RIGHT" if b[0] > a[0] else "DPAD_LEFT")
+        time.sleep(0.3)
+    raise RuntimeError(f"Could not focus {label}")
+
+
+def walk(pkg, wanted):
+    """Down until the row whose name starts with [wanted] has the focus."""
+    for _ in range(25):
+        if any(n.get("focused") == "true" and any(name(k).startswith(wanted) for k in n.iter("node")) for n in ui().iter("node")
+               if n.get("package") == pkg):
+            return
+        key("DPAD_DOWN")
+        time.sleep(0.3)
+    raise RuntimeError(f"No row {wanted}: {seen(pkg)}")
+
+
+def launcher_hidden():
+    """The Launcher's own list of hidden apps."""
+    home()
+    adb("shell", "input", "keyevent", "--longpress", "KEYCODE_SOFT_RIGHT")
+    until("Home settings", lambda: "Home settings" in seen(LAUNCHER))
+    walk(LAUNCHER, "Hidden apps")
+    key("DPAD_CENTER")
+    until("the hidden apps", lambda: "Home settings" not in seen(LAUNCHER) and any("idden apps" in t for t in seen(LAUNCHER)))
+    time.sleep(1)
+    return " | ".join(seen(LAUNCHER))
+
+
+def alerts():
+    home()
+    key("SOFT_LEFT")
+    time.sleep(2)
+    found, before = set(), None
+    for _ in range(25):
+        now = seen(LAUNCHER)
+        found.update(now)
+        if now == before:
+            break
+        before = now
+        key("DPAD_DOWN")
+        time.sleep(0.3)
+    return " | ".join(found)
+
+
+# ---- Settings and Car --------------------------------------------------------------------------------------
+
+def settings(page):
+    shell(f"am force-stop {SETTINGS}")
+    shell(f"am start -W -n {SETTINGS}/.PageActivity --es com.shomer.settings.SCREEN {page}")
+    time.sleep(3)
+
+
+def settings_list(page):
+    settings(page)
+    found, before = [], None
+    for _ in range(60):
+        now = seen(SETTINGS)
+        found += [t for t in now if t not in found]
+        if now == before:
+            break
+        before = now
+        key(*["DPAD_DOWN"] * 3)
+        time.sleep(0.3)
+    return found
+
+
+def car_apps():
+    """What Car offers Settings: package -> (label, chosen, only in the car)."""
+    rows = shell("content query --uri content://com.shomer.aare.carapps/apps")
+    found = re.findall(r"package=(\S+), label=(.*?), chosen=(\d), nav=\d, only_car=(\d)", rows)
+    if not found:
+        raise RuntimeError(f"Car's list: {rows}")
+    return {pkg: (label, chosen == "1", only == "1") for pkg, label, chosen, only in found}
+
+
+def tick_in_settings(pkg):
+    """Ticks an app on Settings' Car apps page with the D-pad."""
+    offered = car_apps()
+    order = sorted(offered, key=lambda k: (not offered[k][1], offered[k][0].lower()))
+    settings("car_apps")
+    until("Car apps", lambda: any("Shown on the car" in t for t in seen(SETTINGS)))
+    key(*["DPAD_DOWN"] * order.index(pkg))
+    time.sleep(1)
+    shot("car-apps-before")
+    key("DPAD_CENTER")
+    time.sleep(1.5)
+    shot("car-apps-after")
+    need(car_apps()[pkg][1], f"Settings adds {offered[pkg][0]} to the car's apps")
+
+
+runs = 0
+
+
+class CarScreen:
+    """Car's own screen code, run without a cable (AARE's CarCheck)."""
+
+    def __init__(self, pkg):
+        global runs
+        runs += 1
+        self.id = f"r{runs}"
+        shell("setprop debug.shomer.car open; logcat -c")
+        shell(f"nohup am instrument -w -e app {pkg} -e id {self.id} com.shomer.aare.test/net.prototux.aare.CarCheck "
+              "</dev/null >/data/local/tmp/car.txt 2>&1 &")
+        self.shown = self.said(r"shown (.*)").split(",")
+        m = re.match(r"(\d+) opened (\w+)", self.said(r"display (.*)"))
+        self.display, self.opened = m.group(1), m.group(2) == "true"
+        if self.opened:
+            self.said("(holding)")
+
+    def said(self, what):
+        got = []
+
+        def look():
+            m = re.search(rf"CarCheck\s*: {self.id} {what}", shell("logcat -d -s CarCheck:I"))
+            got[:] = [m.group(1).strip()] if m else []
+            return bool(m)
+        try:
+            until(f"the car screen: {what}", look, 60)
+        except RuntimeError:
+            print(shell("cat /data/local/tmp/car.txt; logcat -d -t 200"), flush=True)
+            raise
+        return got[0]
+
+    def close(self):
+        shell("setprop debug.shomer.car close")
+        return self.said("(let go .*)")
+
+    def on_display(self, pkg):
+        """The app is running on the car's display, by Android's own list."""
+        parts = re.split(r"(?m)^Display #", shell("dumpsys activity activities"))
+        return any(part.startswith(self.display + " ") and pkg + "/" in part for part in parts)
+
+
+def pull_car_pictures():
+    for f in shell(f"ls /data/data/{CAR}/files/").split():
+        if f.endswith(".png"):
+            adb("pull", f"/data/data/{CAR}/files/{f}", str(p.OUT / f"phone-{f}"), check=False)
+
+
+# ---- the check --------------------------------------------------------------------------------------------
+
+def kept_off(why):
+    names = drawer()
+    need("Radio" in names and not {"Maps", "Notes", "Games"} & names, f"{why}: the Launcher shows Radio and none of the blocked apps")
+    listed = launcher_hidden()
+    need(not any(n in listed for n in ("Maps", "Notes", "Games")), f"{why}: nor are they in its Hidden apps")
+    notes = alerts()
+    need(RADIO in notes and not any(x in notes for x in (GAMES, NOTES, MAPS)), f"{why}: Alerts has Radio's notification and none of theirs")
+    apps = settings_list("apps")
+    need("Radio" in apps and not {"Maps", "Notes", "Games"} & set(apps), f"{why}: Settings' Apps leaves them out")
+    offered = car_apps()
+    need(GAMES not in offered and NOTES not in offered, f"{why}: Settings' Car apps does not offer the blocked ones")
+    need(offered.get(MAPS, ("", False, False))[2], f"{why}: Settings' Car apps offers the only-in-the-car one, marked so")
+
+
+def main():
+    for apk in ("launcher", "aare", "aare-test", "settings"):
+        result = adb("install", "-t", "-g", f"phone-apks/{apk}.apk")
+        need("Success" in result, f"{apk} put on the phone")
+    need("INJECT_EVENTS: granted=true" in shell(f"dumpsys package {CAR}"), "the apps have the rights they have on the phone")
+    p.prepare((f"{GAMES}-1.0", f"{RADIO}-1.0", f"{MAPS}-1.0", f"{NOTES}-1.0"))
+    shell(f"cmd package set-home-activity {LAUNCHER}/.HomeActivity")
+    shell(f"cmd notification allow_listener {LAUNCHER}/{LAUNCHER}.NotifListener")
+    for pkg in (GAMES, RADIO, MAPS, NOTES):
+        need(p.opens(pkg) == 1, f"{pkg} opens before any block")
+
+    # ---- before: everything is there, and Games is hidden by hand in the Launcher
+    names = drawer()
+    need({"Games", "Radio", "Maps", "Notes"} <= names, "before: the Launcher shows all four")
+    shot("launcher-before")
+    drawer("Games")
+    adb("shell", "input", "keyevent", "--longpress", "KEYCODE_DPAD_CENTER")
+    until("the app's options", lambda: "Hide from Apps" in seen(LAUNCHER))
+    walk(LAUNCHER, "Hide from Apps")
+    key("DPAD_CENTER")
+    time.sleep(1)
+    need("Games" not in drawer(), "Games is hidden by hand in the Launcher")
+    need("Games" in launcher_hidden(), "and is in its Hidden apps")
+    shot("launcher-hidden-before")
+    need(all(x in alerts() for x in (GAMES, RADIO, MAPS, NOTES)), "before: Alerts has all four notifications")
+    offered = car_apps()
+    need({GAMES, RADIO, MAPS, NOTES} <= set(offered) and not any(v[2] for v in offered.values()), "before: Car can offer all four")
+
+    # ---- the block
+    p.first_password()
+    p.choose("Games", "Blocked", "Blocked")
+    p.choose("Notes", "Blocked", "Blocked")
+    p.choose("Maps", "Only in the car", "Car only")
+    p.switch(True)
+    for pkg in (GAMES, NOTES, MAPS):
+        p.blocked(pkg, pkg)
+    kept_off("On")
+    drawer()
+    shot("launcher-on")
+
+    # ---- the car
+    screen = CarScreen(MAPS)
+    need(MAPS not in screen.shown and not screen.opened and p.hidden(MAPS), "not added in Settings: the car neither shows nor opens it")
+    tick_in_settings(MAPS)
+    screen = CarScreen(GAMES)
+    need(screen.shown == [MAPS], "added in Settings: the car's launcher shows it, and no blocked app")
+    need(not screen.opened and p.hidden(GAMES), "the car won't open a blocked app")
+    screen = CarScreen(MAPS)
+    need(screen.opened and screen.on_display(MAPS), "the car opens the only-in-the-car app on its own display")
+    names = drawer()
+    shot("launcher-while-in-car")
+    need("Radio" in names and "Maps" not in names, "while the car shows it, the Launcher still doesn't")
+    need(MAPS not in alerts(), "nor its notifications")
+    need("Maps" not in settings_list("apps"), "nor Settings' Apps")
+    answer = screen.close()
+    need("hidden=true" in answer, "the car's screen gone: Car has it hidden again at once")
+    p.blocked(MAPS, "after the car")
+    screen = CarScreen(MAPS)
+    need(screen.opened and not p.hidden(MAPS), "opened in the car again")
+    shell(f"kill -9 $(pidof {CAR})")
+    p.blocked(MAPS, "after Car died")
+    pull_car_pictures()
+
+    # ---- installs, an ordinary update, a required update
+    p.publish(RADIO, "Radio", "2.0")
+    p.publish(GAMES, "Games", "2.0", force=True)
+    adb("push", str(p.APPS / f"{RADIO}-2.0.apk"), "/data/local/tmp/radio.apk")
+    need("Success" not in shell("pm install -r /data/local/tmp/radio.apk"), "on: an install is refused")
+    shell(f"cmd jobscheduler run -f {STORE} 3001")
+    until("the required update of a blocked app", lambda: p.version(GAMES) == "2.0", 90)
+    time.sleep(3)
+    p.blocked(GAMES, "after its required update")
+    need(p.version(RADIO) == "1.0", "the ordinary update stayed out")
+    kept_off("After the required update")
+
+    # ---- the password
+    p.open_controls()
+    p.enter(p.WRONG)
+    need(p.visible("Wrong password."), "a wrong password is refused")
+    p.open_controls(p.FIRST)
+    p.menu("Change password")
+    p.enter(p.WRONG)
+    need(p.visible("Wrong password."), "changing needs the present password")
+    p.enter(p.FIRST)
+    p.enter(p.SECOND)
+    p.enter(p.SECOND)
+    until("back in the list", lambda: p.badge("Parental controls") == "On")
+
+    # ---- restart, off, on
+    p.restart()
+    for pkg in (GAMES, NOTES, MAPS):
+        p.blocked(pkg, f"{pkg} after Android started again")
+    kept_off("After Android started again")
+    p.open_controls(p.SECOND)
+    p.switch(False)
+    names = drawer()
+    need({"Radio", "Maps", "Notes"} <= names, "off: the Launcher shows them again")
+    shot("launcher-off")
+    need("Games" not in names and "Games" in launcher_hidden(), "off: the one hidden by hand is back in Hidden apps, not in Apps")
+    for pkg in (GAMES, NOTES, MAPS):
+        need(p.opens(pkg) == 2, f"off: {pkg} opens and kept its data")
+    p.open_controls(p.SECOND)
+    need(p.badge("Games") == "Blocked" and p.badge("Maps") == "Car only", "off: the choices and the password are kept")
+    p.switch(True)
+    for pkg in (GAMES, NOTES, MAPS):
+        p.blocked(pkg, f"{pkg}, on again")
+    kept_off("On again")
+    for pkg in (STORE, LAUNCHER, SETTINGS, CAR, GAMES):
+        p.base.check_crash(pkg)
+    print("PASS: parental controls with the real Launcher, Car and Settings.")
+
+
+if __name__ == "__main__":
+    p.OUT.mkdir(exist_ok=True)
+    try:
+        main()
+    except Exception:
+        try:
+            shot("failed")
+            (p.OUT / "phone-window.txt").write_text("\n".join(name(n) for n in ui().iter("node")), encoding="utf-8")
+            (p.OUT / "phone-logcat.txt").write_text(adb("logcat", "-d", check=False), encoding="utf-8")
+            pull_car_pictures()
+        except Exception as e:
+            print("no diagnostics:", e)
+        raise

@@ -1,0 +1,101 @@
+name: Parental controls on a whole phone
+
+# The Store, Launcher, Car and Settings built from source and put together on one Android 11 emulator.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['store-*']
+    paths:
+      - '.github/workflows/phone-e2e.yml'
+      - 'app/**'
+      - 'scripts/**'
+
+permissions:
+  contents: read
+
+env:
+  # The other apps' branch that goes with this one.
+  OTHERS: ${{ github.ref_name == 'main' && 'main' || 'parental' }}
+
+jobs:
+  phone:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: |
+            21
+            17
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: 'platform-tools platforms;android-34 platforms;android-36 platforms;android-37.0 build-tools;34.0.0 build-tools;35.0.0 build-tools;36.0.0'
+      - name: Sign everything with the emulator's own public platform key
+        # Google publishes this key for test images; no phone uses it. It gives the apps the rights they have on
+        # the phone, where the ROM's platform key signs them.
+        run: |
+          mkdir -p "$HOME/.android" key
+          for f in platform.pk8 platform.x509.pem; do
+            curl -fsS --retry 5 --retry-delay 5 "https://android.googlesource.com/platform/build/+/refs/heads/android11-release/target/product/security/$f?format=TEXT" | base64 -d > "key/$f"
+          done
+          openssl pkcs8 -inform DER -nocrypt -in key/platform.pk8 -out key/platform.pem
+          openssl pkcs12 -export -inkey key/platform.pem -in key/platform.x509.pem -name androiddebugkey \
+            -passout pass:android -out "$HOME/.android/debug.keystore"
+          if [ -n "${XDG_CONFIG_HOME:-}" ]; then
+            mkdir -p "$XDG_CONFIG_HOME/.android"
+            cp "$HOME/.android/debug.keystore" "$XDG_CONFIG_HOME/.android/"
+          fi
+      - name: Build the Store and the test apps
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          ./gradlew --no-daemon :app:assembleDebug -PSTORE_API_BASE=http://10.0.2.2:8099
+          bash scripts/testapps/build.sh testapps-out
+          curl -fsS -H "Authorization: Bearer $TOKEN" \
+            'https://api.github.com/repos/Shomer-TCL/releases/releases?per_page=100' > testapps-out/releases.json
+      - name: Build the Launcher, Settings and Car
+        run: |
+          mkdir -p phone-apks others
+          for r in shomer-launcher shomer-settings AARE; do
+            git clone -q --depth 1 -b "$OTHERS" "https://github.com/Shomer-TCL/$r" "others/$r"
+          done
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/gradle-8.7-bin.zip" https://services.gradle.org/distributions/gradle-8.7-bin.zip
+          echo "544c35d6bd849ae8a5ed0bcea39ba677dc40f49df7d1835561582da2009b961d  $RUNNER_TEMP/gradle-8.7-bin.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/gradle-8.7-bin.zip" -d "$RUNNER_TEMP"
+          (cd others/shomer-launcher && "$RUNNER_TEMP/gradle-8.7/bin/gradle" --no-daemon :app:assembleDebug)
+          (cd others/shomer-settings && ./gradlew --no-daemon :app:assembleDebug)
+          (cd others/AARE && JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest)
+          cp others/shomer-launcher/app/build/outputs/apk/debug/*.apk phone-apks/launcher.apk
+          cp others/shomer-settings/app/build/outputs/apk/debug/*.apk phone-apks/settings.apk
+          cp others/AARE/app/build/outputs/apk/debug/*.apk phone-apks/aare.apk
+          cp others/AARE/app/build/outputs/apk/androidTest/debug/*.apk phone-apks/aare-test.apk
+          for f in phone-apks/*.apk app/build/outputs/apk/debug/*.apk; do
+            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$f" | grep -i c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8
+          done
+      - name: Allow KVM and free disk for the emulator
+        run: |
+          sudo chown root:"$(id -gn)" /dev/kvm
+          sudo chmod 0660 /dev/kvm
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost "$AGENT_TOOLSDIRECTORY/CodeQL" others; df -h /
+      - name: Parental controls with the real Store, Launcher, Car and Settings
+        timeout-minutes: 70
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: default
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: python3 scripts/phone-e2e.py
+      - name: Keep pictures and diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: phone-screenshots
+          path: smoke-out/
+          retention-days: 5
+          if-no-files-found: ignore

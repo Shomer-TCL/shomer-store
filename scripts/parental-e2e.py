@@ -251,7 +251,8 @@ def car(method, app=""):
     return line[0]
 
 
-def main():
+def prepare(names):
+    """The release list, the Store as device owner, and the given test apps, on a screen the phone's size."""
     base.disposable_emulator()
     LIST.extend(r for r in json.loads((APPS / "releases.json").read_text())
                 if not r["tag_name"].startswith(("com.shomer.test.", STORE + "-", CAR + "-")))
@@ -262,7 +263,7 @@ def main():
     time.sleep(4)
     adb("wait-for-device")
     base.install_exact("app/build/outputs/apk/debug")
-    for name in (f"{GAMES}-1.0", f"{RADIO}-1.0", f"{MAPS}-1.0", f"{CAR}-9.9"):
+    for name in names:
         need("Success" in adb("install", str(APPS / f"{name}.apk")), f"{name} put on the phone")
     shell("wm size 240x320; wm density 160; settings put system screen_off_timeout 1800000")
     # The phone has keys, no keyboard on the screen.
@@ -278,6 +279,29 @@ def main():
     time.sleep(8)
     need(STORE in shell("dumpsys device_policy | grep -A4 'Device Owner'"), "the Store is device owner")
     until("installs are locked", lambda: "no_install_apps" in shell("dumpsys user"), 30)
+
+
+def first_password():
+    """The first opening of parental controls: the password typed twice, then the list."""
+    open_controls()
+    until("the new password", lambda: visible("New password"))
+    enter(FIRST)
+    enter(FIRST)
+    until("the explanation", lambda: visible("How it works"))
+    key("BACK")
+    until("the list", lambda: badge("Parental controls") == "Off")
+
+
+def restart():
+    shell("setprop sys.boot_completed 0; stop; sleep 2; start")
+    until("Android is up again", lambda: shell("getprop sys.boot_completed").strip() == "1", 180)
+    time.sleep(15)
+    key("WAKEUP")
+    shell("wm dismiss-keyguard")
+
+
+def main():
+    prepare((f"{GAMES}-1.0", f"{RADIO}-1.0", f"{MAPS}-1.0", f"{CAR}-9.9"))
     for pkg in (GAMES, RADIO, MAPS):
         need(opens(pkg) == 1, f"{pkg} opens before any block")
         need(notified(pkg), f"{pkg} has a notification")
@@ -452,11 +476,7 @@ def main():
     need(version(RADIO) == "1.0", "without the password it stays")
 
     # ---- Android starts again
-    shell("setprop sys.boot_completed 0; stop; sleep 2; start")
-    until("Android is up again", lambda: shell("getprop sys.boot_completed").strip() == "1", 180)
-    time.sleep(15)
-    key("WAKEUP")
-    shell("wm dismiss-keyguard")
+    restart()
     blocked(GAMES, "Blocked, after Android started again")
     blocked(MAPS, "Only in the car, after Android started again")
 
