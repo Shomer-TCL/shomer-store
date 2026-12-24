@@ -125,7 +125,7 @@ def alerts():
 def settings(page):
     """Opens one page afresh: the Store keeps Android from stopping Settings, so an older page would come back."""
     shell(f"am start -W -f 0x10008000 -n {SETTINGS}/.PageActivity --es com.shomer.settings.SCREEN {page}")
-    title = {"apps": "Apps", "car_apps": "Car apps"}[page]
+    title = {"apps": "Apps", "car_apps": "Car apps", "data_usage": "Data usage"}[page]
     until(f"Settings' {title} page", lambda: title in seen(SETTINGS)[:1], 30)
     time.sleep(3)
 
@@ -157,8 +157,8 @@ def picture():
 
 
 def page_by_name(pkg):
-    """An app's page in Settings, the way any other app can ask for it."""
-    shell(f"am start -W -f 0x10000000 -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:{pkg} -p {SETTINGS}")
+    """An app's page in Settings, asked for by another app (Radio, which is allowed)."""
+    shell(f"am start -W -f 0x10008000 -n {RADIO}/com.shomer.test.Main --es page {pkg}")
     until(f"Settings' page of {pkg}", lambda: pkg in seen(SETTINGS), 30)
     return seen(SETTINGS)
 
@@ -180,6 +180,31 @@ def settings_row(wanted):
 
 def settings_list(page):
     settings(page)
+    return down_the_list()
+
+
+def data_usage():
+    """Every row of Settings' Data usage, on mobile data and on Wi-Fi (the emulator may use either)."""
+    found = settings_list("data_usage")
+    settings("data_usage")
+    settings_row("Show apps by")
+    key("DPAD_RIGHT")
+    until("the apps on Wi-Fi", lambda: ("Show apps by", "Wi-Fi") in zip(seen(SETTINGS), seen(SETTINGS)[1:]), 30)
+    on_wifi = down_the_list()
+    need("APPS ON MOBILE DATA" in found and "APPS ON WI-FI" in on_wifi, "Settings' Data usage read for mobile data and for Wi-Fi")
+    return found + on_wifi
+
+
+def no_data_rows(why, name=None):
+    rows = data_usage()
+    if name:
+        shot(name)
+    # An app Android has no name for would show as "app 10123".
+    need("Radio" in rows and not {"Maps", "Notes", "Games", MAPS, NOTES, GAMES} & set(rows) and not any(re.fullmatch(r"app 1\d{4}", t) for t in rows),
+         f"{why}: Settings' Data usage lists Radio and none of the blocked apps")
+
+
+def down_the_list():
     found, before, same = [], None, 0
     for _ in range(60):
         now = seen(SETTINGS)
@@ -330,6 +355,9 @@ def main():
         need("Games" in launcher_hidden(), "and is in its Hidden apps")
         shot("launcher-hidden-before")
         need(all(x in alerts() for x in (GAMES, RADIO, MAPS, NOTES)), "before: Alerts has all four notifications")
+        rows = data_usage()
+        shot("data-usage-before")
+        need({"Games", "Radio", "Maps", "Notes"} <= set(rows), f"before: Settings' Data usage lists all four")
         offered = car_apps()
         need({GAMES, RADIO, MAPS, NOTES} <= set(offered) and not any(v[2] for v in offered.values()), "before: Car can offer all four")
 
@@ -345,6 +373,7 @@ def main():
         for pkg in (GAMES, NOTES, MAPS):
             p.blocked(pkg, pkg)
         kept_off("On")
+        no_data_rows("On", "data-usage-on")
         drawer()
         shot("launcher-on")
 
@@ -367,15 +396,27 @@ def main():
         need("Maps" not in settings_list("apps"), "nor Settings' Apps")
         for pkg, opens in ((MAPS, False), (GAMES, False), (RADIO, True)):
             page = page_by_name(pkg)
-            need(("Open" in page) == opens and ("Blocked" in page) != opens, f"another app asking Settings for {pkg}'s page: {'its page' if opens else 'nothing to open'}")
+            if opens:
+                need("Open" in page and "Blocked" not in page, f"another app asking Settings for {pkg}'s page, which is allowed, gets it")
+            else:
+                need({"Blocked", "by parental controls"} <= set(page) and not {"Open", "Notifications", "Permissions", "Force stop", "Uninstall"} & set(page),
+                     f"another app asking Settings for {pkg}'s page sees only Blocked, by parental controls")
             shot("settings-by-name-" + pkg.rsplit(".", 1)[1])
+        no_data_rows("While the car shows Maps", "data-usage-while-in-car")
         need(not p.hidden(MAPS) and screen.on_display(MAPS), "and all that time the car went on showing it")
         answer = screen.close()
-        need("hidden=true" in answer, "the car's screen gone: Car has it hidden again at once")
+        need("hidden=true" in answer and p.hidden(MAPS), "the car's screen gone: the app is hidden again at once")
         p.blocked(MAPS, "after the car")
         screen = CarScreen(MAPS)
         need(screen.opened and not p.hidden(MAPS), "opened in the car again")
-        shell(f"kill -9 $(pidof {CAR})")
+        pids = shell(f"pidof {CAR}").split()
+        need(pids, "Car is running")
+        shell("kill -9 " + " ".join(pids))
+        start = time.monotonic()
+        until("the app hidden after Car died", lambda: p.hidden(MAPS), 30)
+        took = time.monotonic() - start
+        need(not set(pids) & set(shell(f"pidof {CAR}").split()), "Car's process was killed")
+        need(took < 5, f"and the app was hidden again {took:.1f} s later")
         p.blocked(MAPS, "after Car died")
         pull_car_pictures()
 
@@ -449,6 +490,8 @@ def main():
         shot("launcher-off")
         need("Games" not in names and "Games" in launcher_hidden(), "off: the one hidden by hand is back in Hidden apps, not in Apps")
         need({"Radio", "Maps", "Notes", "Games"} <= set(settings_list("apps")), "off: Settings' Apps lists them again")
+        rows = data_usage()
+        need({"Radio", "Maps", "Notes", "Games"} <= set(rows), "off: Settings' Data usage lists them again")
         for pkg, times in ((GAMES, 2), (NOTES, 2), (MAPS, 3)):   # the car opened Maps too
             need(p.opens(pkg) >= times, f"off: {pkg} opens and kept its data")
         p.update_works("Radio", RADIO, "2.0")

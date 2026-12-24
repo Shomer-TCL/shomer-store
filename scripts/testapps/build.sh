@@ -18,6 +18,7 @@ app() { # package label version code
   cat > "$tmp/AndroidManifest.xml" <<X
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="$1">
   <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
+  <uses-permission android:name="android.permission.INTERNET"/>
   <application android:label="$2" android:icon="@android:drawable/sym_def_app_icon">
     <activity android:name="com.shomer.test.Main" android:exported="true" android:launchMode="singleTop">
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>

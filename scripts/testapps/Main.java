@@ -14,7 +14,8 @@ import android.widget.TextView;
 
 /**
  * One small app under several names for the emulator check of parental controls. It counts how often it was opened
- * (so lost data shows) and puts up a notification. Under the Car app's name it also asks the Store what Car asks.
+ * (so lost data shows), puts up a notification and uses a little data. Asked with "page", it asks Settings for that
+ * app's page. Under the Car app's name it also asks the Store what Car asks.
  */
 public class Main extends Activity {
     private static final Uri STORE = Uri.parse("content://com.shomer.store.parental");
@@ -33,12 +34,34 @@ public class Main extends Activity {
         notes.notify(1, new Notification.Builder(this, "test").setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setContentTitle("Note from " + getPackageName()).build());
         Log.i("ShomerTest", getPackageName() + " opened " + opened);
+        useData();
         car(getIntent());
+        page(getIntent());
+    }
+
+    /** About 200 kB to the emulator's host, where nobody listens: enough for a row in Settings' Data usage. */
+    private static void useData() {
+        new Thread(() -> {
+            try (java.net.DatagramSocket out = new java.net.DatagramSocket()) {
+                java.net.InetAddress host = java.net.InetAddress.getByName("10.0.2.2");
+                for (int i = 0; i < 200; i++) out.send(new java.net.DatagramPacket(new byte[1000], 1000, host, 9));
+                Log.i("ShomerTest", "data sent");
+            } catch (Exception e) {
+                Log.i("ShomerTest", "no data sent: " + e);
+            }
+        }).start();
+    }
+
+    private void page(Intent intent) {
+        String app = intent.getStringExtra("page");
+        if (app != null) startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", app, null)).setPackage("com.shomer.settings").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         car(intent);
+        page(intent);
     }
 
     private void car(Intent intent) {
