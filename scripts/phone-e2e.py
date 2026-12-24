@@ -156,6 +156,13 @@ def picture():
     return raw
 
 
+def page_by_name(pkg):
+    """An app's page in Settings, the way any other app can ask for it."""
+    shell(f"am start -W -f 0x10000000 -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:{pkg} -p {SETTINGS}")
+    until(f"Settings' page of {pkg}", lambda: pkg in seen(SETTINGS), 30)
+    return seen(SETTINGS)
+
+
 def settings_row(wanted):
     """Down to the Settings row that starts with [wanted]."""
     passed = []
@@ -237,13 +244,13 @@ class CarScreen:
         try:
             until(f"the car screen: {what}", look, 60)
         except RuntimeError:
-            print(shell("cat /data/local/tmp/car.txt; logcat -d -t 200"), flush=True)
+            print(shell("cat /data/local/tmp/car.txt; logcat -d -s CarCheck:I; logcat -d -t 200"), flush=True)
             raise
         return got[0]
 
     def close(self):
         shell("setprop debug.shomer.car close")
-        return self.said("(let go .*)")
+        return self.said("(let go.*)")
 
     def on_display(self, pkg):
         """The app is running on the car's display, by Android's own list."""
@@ -358,6 +365,11 @@ def main():
         need("Radio" in names and "Maps" not in names, "while the car shows it, the Launcher still doesn't")
         need(MAPS not in alerts(), "nor its notifications")
         need("Maps" not in settings_list("apps"), "nor Settings' Apps")
+        for pkg, opens in ((MAPS, False), (GAMES, False), (RADIO, True)):
+            page = page_by_name(pkg)
+            need(("Open" in page) == opens and ("Blocked" in page) != opens, f"another app asking Settings for {pkg}'s page: {'its page' if opens else 'nothing to open'}")
+            shot("settings-by-name-" + pkg.rsplit(".", 1)[1])
+        need(not p.hidden(MAPS) and screen.on_display(MAPS), "and all that time the car went on showing it")
         answer = screen.close()
         need("hidden=true" in answer, "the car's screen gone: Car has it hidden again at once")
         p.blocked(MAPS, "after the car")

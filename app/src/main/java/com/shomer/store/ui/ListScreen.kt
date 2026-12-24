@@ -85,7 +85,7 @@ abstract class ListScreen : Activity() {
         }
         subheader = Ui.text(this, 12f, R.color.warn).apply {
             id = R.id.screen_status
-            setPadding(d(12f), d(5f), d(12f), d(1f))
+            setPadding(d(12f), d(5f), d(12f), d(5f))
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
             visibility = View.GONE
