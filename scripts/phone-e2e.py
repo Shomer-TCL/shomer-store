@@ -234,144 +234,145 @@ def main():
     for pkg in (GAMES, RADIO, MAPS, NOTES):
         need(p.opens(pkg) == 1, f"{pkg} opens before any block")
 
-    # ---- before: everything is there, and Games is hidden by hand in the Launcher
-    names = drawer()
-    need({"Games", "Radio", "Maps", "Notes"} <= names, "before: the Launcher shows all four")
-    shot("launcher-before")
-    drawer("Games")
-    adb("shell", "input", "keyevent", "--longpress", "KEYCODE_DPAD_CENTER")
-    until("the app's options", lambda: "Hide from Apps" in seen(LAUNCHER))
-    walk(LAUNCHER, "Hide from Apps")
-    key("DPAD_CENTER")
-    time.sleep(1)
-    need("Games" not in drawer(), "Games is hidden by hand in the Launcher")
-    need("Games" in launcher_hidden(), "and is in its Hidden apps")
-    shot("launcher-hidden-before")
-    need(all(x in alerts() for x in (GAMES, RADIO, MAPS, NOTES)), "before: Alerts has all four notifications")
-    offered = car_apps()
-    need({GAMES, RADIO, MAPS, NOTES} <= set(offered) and not any(v[2] for v in offered.values()), "before: Car can offer all four")
+    with p.part('before: everything is there, and Games is hidden by hand in the Launcher'):
+        names = drawer()
+        need({"Games", "Radio", "Maps", "Notes"} <= names, "before: the Launcher shows all four")
+        shot("launcher-before")
+        drawer("Games")
+        adb("shell", "input", "keyevent", "--longpress", "KEYCODE_DPAD_CENTER")
+        until("the app's options", lambda: "Hide from Apps" in seen(LAUNCHER))
+        walk(LAUNCHER, "Hide from Apps")
+        key("DPAD_CENTER")
+        time.sleep(1)
+        need("Games" not in drawer(), "Games is hidden by hand in the Launcher")
+        need("Games" in launcher_hidden(), "and is in its Hidden apps")
+        shot("launcher-hidden-before")
+        need(all(x in alerts() for x in (GAMES, RADIO, MAPS, NOTES)), "before: Alerts has all four notifications")
+        offered = car_apps()
+        need({GAMES, RADIO, MAPS, NOTES} <= set(offered) and not any(v[2] for v in offered.values()), "before: Car can offer all four")
 
-    # ---- the block
-    p.first_password()
-    p.choose("Games", "Blocked", "Blocked")
-    p.choose("Notes", "Blocked", "Blocked")
-    p.choose("Maps", "Only in the car", "Car only")
-    p.switch(True)
-    for pkg in (GAMES, NOTES, MAPS):
-        p.blocked(pkg, pkg)
-    kept_off("On")
-    drawer()
-    shot("launcher-on")
+    with p.part('the block'):
+        p.first_password()
+        p.choose("Games", "Blocked", "Blocked")
+        p.choose("Notes", "Blocked", "Blocked")
+        p.choose("Maps", "Only in the car", "Car only")
+        p.switch(True)
+        for pkg in (GAMES, NOTES, MAPS):
+            p.blocked(pkg, pkg)
+        kept_off("On")
+        drawer()
+        shot("launcher-on")
 
-    # ---- the car
-    screen = CarScreen(MAPS)
-    need(MAPS not in screen.shown and not screen.opened and p.hidden(MAPS), "not added in Settings: the car neither shows nor opens it")
-    tick_in_settings(MAPS)
-    screen = CarScreen(GAMES)
-    need(screen.shown == [MAPS], "added in Settings: the car's launcher shows it, and no blocked app")
-    need(not screen.opened and p.hidden(GAMES), "the car won't open a blocked app")
-    screen = CarScreen(MAPS)
-    need(screen.opened and screen.on_display(MAPS), "the car opens the only-in-the-car app on its own display")
-    names = drawer()
-    shot("launcher-while-in-car")
-    need("Radio" in names and "Maps" not in names, "while the car shows it, the Launcher still doesn't")
-    need(MAPS not in alerts(), "nor its notifications")
-    need("Maps" not in settings_list("apps"), "nor Settings' Apps")
-    answer = screen.close()
-    need("hidden=true" in answer, "the car's screen gone: Car has it hidden again at once")
-    p.blocked(MAPS, "after the car")
-    screen = CarScreen(MAPS)
-    need(screen.opened and not p.hidden(MAPS), "opened in the car again")
-    shell(f"kill -9 $(pidof {CAR})")
-    p.blocked(MAPS, "after Car died")
-    pull_car_pictures()
+    with p.part('the car'):
+        screen = CarScreen(MAPS)
+        need(MAPS not in screen.shown and not screen.opened and p.hidden(MAPS), "not added in Settings: the car neither shows nor opens it")
+        tick_in_settings(MAPS)
+        screen = CarScreen(GAMES)
+        need(screen.shown == [MAPS], "added in Settings: the car's launcher shows it, and no blocked app")
+        need(not screen.opened and p.hidden(GAMES), "the car won't open a blocked app")
+        screen = CarScreen(MAPS)
+        need(screen.opened and screen.on_display(MAPS), "the car opens the only-in-the-car app on its own display")
+        names = drawer()
+        shot("launcher-while-in-car")
+        need("Radio" in names and "Maps" not in names, "while the car shows it, the Launcher still doesn't")
+        need(MAPS not in alerts(), "nor its notifications")
+        need("Maps" not in settings_list("apps"), "nor Settings' Apps")
+        answer = screen.close()
+        need("hidden=true" in answer, "the car's screen gone: Car has it hidden again at once")
+        p.blocked(MAPS, "after the car")
+        screen = CarScreen(MAPS)
+        need(screen.opened and not p.hidden(MAPS), "opened in the car again")
+        shell(f"kill -9 $(pidof {CAR})")
+        p.blocked(MAPS, "after Car died")
+        pull_car_pictures()
 
-    # ---- uninstalling from Settings, as a way round
-    settings("apps")
-    walk(SETTINGS, "Radio")
-    key("DPAD_CENTER")
-    time.sleep(2)
-    shot("settings-app")
-    try:
-        walk(SETTINGS, "Uninstall")
-    except RuntimeError:
-        ok("on: Settings has no Uninstall on an app's page")
-    else:
+    with p.part('uninstalling from Settings, as a way round'):
+        settings("apps")
+        walk(SETTINGS, "Radio")
         key("DPAD_CENTER")
         time.sleep(2)
-        shot("settings-uninstall")
-        for move in (None, "DPAD_RIGHT", "DPAD_RIGHT", "DPAD_DOWN"):
-            if move:
-                key(move)
-            if any(n.get("focused") == "true" and n.get("text", "").upper() == "OK" for n in ui().iter("node")):
-                key("DPAD_CENTER")
+        shot("settings-app")
+        try:
+            walk(SETTINGS, "Uninstall")
+        except RuntimeError:
+            ok("on: Settings has no Uninstall on an app's page")
+        else:
+            key("DPAD_CENTER")
+            time.sleep(2)
+            shot("settings-uninstall")
+            for move in (None, "DPAD_RIGHT", "DPAD_RIGHT", "DPAD_DOWN"):
+                if move:
+                    key(move)
+                if any(n.get("focused") == "true" and n.get("text", "").upper() == "OK" for n in ui().iter("node")):
+                    key("DPAD_CENTER")
+                    break
+            time.sleep(4)
+            shot("settings-uninstall-after")
+            need(p.version(RADIO) == "1.0", "on: Uninstall in Settings removes nothing")
+        for pkg in (GAMES, MAPS, RADIO):
+            need("Success" not in shell(f"pm uninstall {pkg}") and p.version(pkg) == "1.0", f"on: Android refuses to uninstall {pkg}")
+
+    with p.part('installs, an ordinary update, a required update'):
+        p.publish(RADIO, "Radio", "2.0")
+        p.publish(GAMES, "Games", "2.0", force=True)
+        adb("push", str(p.APPS / f"{RADIO}-2.0.apk"), "/data/local/tmp/radio.apk")
+        need("Success" not in shell("pm install -r /data/local/tmp/radio.apk"), "on: an install is refused")
+        shell(f"cmd jobscheduler run -f {STORE} 3001")
+        until("the required update of a blocked app", lambda: p.version(GAMES) == "2.0", 90)
+        time.sleep(3)
+        p.blocked(GAMES, "after its required update")
+        need(p.version(RADIO) == "1.0", "the ordinary update stayed out")
+        kept_off("After the required update")
+
+    with p.part('the password'):
+        p.open_controls()
+        p.enter(p.WRONG)
+        need(p.visible("Wrong password."), "a wrong password is refused")
+        p.open_controls(p.FIRST)
+        p.menu("Change password")
+        p.enter(p.WRONG)
+        need(p.visible("Wrong password."), "changing needs the present password")
+        p.enter(p.FIRST)
+        p.enter(p.SECOND)
+        p.enter(p.SECOND)
+        until("back in the list", lambda: p.badge("Parental controls") == "On")
+
+    with p.part('restart, off, on'):
+        p.restart()
+        for pkg in (GAMES, NOTES, MAPS):
+            p.blocked(pkg, f"{pkg} after Android started again")
+        kept_off("After Android started again")
+        p.open_controls(p.SECOND)
+        p.switch(False)
+        names = drawer()
+        need({"Radio", "Maps", "Notes"} <= names, "off: the Launcher shows them again")
+        shot("launcher-off")
+        need("Games" not in names and "Games" in launcher_hidden(), "off: the one hidden by hand is back in Hidden apps, not in Apps")
+        for pkg in (GAMES, NOTES, MAPS):
+            need(p.opens(pkg) == 2, f"off: {pkg} opens and kept its data")
+        need("Success" in shell(f"pm uninstall {NOTES}"), "off: an app on the blocked list can be removed")
+        p.publish(NOTES, "Notes", "1.0")
+        p.store()
+        for _ in range(12):
+            if "Notes" in p.titles():
                 break
-        time.sleep(4)
-        shot("settings-uninstall-after")
-        need(p.version(RADIO) == "1.0", "on: Uninstall in Settings removes nothing")
-    for pkg in (GAMES, MAPS, RADIO):
-        need("Success" not in shell(f"pm uninstall {pkg}") and p.version(pkg) == "1.0", f"on: Android refuses to uninstall {pkg}")
-
-    # ---- installs, an ordinary update, a required update
-    p.publish(RADIO, "Radio", "2.0")
-    p.publish(GAMES, "Games", "2.0", force=True)
-    adb("push", str(p.APPS / f"{RADIO}-2.0.apk"), "/data/local/tmp/radio.apk")
-    need("Success" not in shell("pm install -r /data/local/tmp/radio.apk"), "on: an install is refused")
-    shell(f"cmd jobscheduler run -f {STORE} 3001")
-    until("the required update of a blocked app", lambda: p.version(GAMES) == "2.0", 90)
-    time.sleep(3)
-    p.blocked(GAMES, "after its required update")
-    need(p.version(RADIO) == "1.0", "the ordinary update stayed out")
-    kept_off("After the required update")
-
-    # ---- the password
-    p.open_controls()
-    p.enter(p.WRONG)
-    need(p.visible("Wrong password."), "a wrong password is refused")
-    p.open_controls(p.FIRST)
-    p.menu("Change password")
-    p.enter(p.WRONG)
-    need(p.visible("Wrong password."), "changing needs the present password")
-    p.enter(p.FIRST)
-    p.enter(p.SECOND)
-    p.enter(p.SECOND)
-    until("back in the list", lambda: p.badge("Parental controls") == "On")
-
-    # ---- restart, off, on
-    p.restart()
-    for pkg in (GAMES, NOTES, MAPS):
-        p.blocked(pkg, f"{pkg} after Android started again")
-    kept_off("After Android started again")
-    p.open_controls(p.SECOND)
-    p.switch(False)
-    names = drawer()
-    need({"Radio", "Maps", "Notes"} <= names, "off: the Launcher shows them again")
-    shot("launcher-off")
-    need("Games" not in names and "Games" in launcher_hidden(), "off: the one hidden by hand is back in Hidden apps, not in Apps")
-    for pkg in (GAMES, NOTES, MAPS):
-        need(p.opens(pkg) == 2, f"off: {pkg} opens and kept its data")
-    need("Success" in shell(f"pm uninstall {NOTES}"), "off: an app on the blocked list can be removed")
-    p.publish(NOTES, "Notes", "1.0")
-    p.store()
-    for _ in range(12):
-        if "Notes" in p.titles():
-            break
-        key("DPAD_RIGHT")
-        time.sleep(2)
-    need(p.badge("Notes") == "New", "the removed app is in the Store's New tab")
-    shot("store-new")
-    p.go("Notes")
-    key("SOFT_RIGHT")
-    until("Notes is back", lambda: p.version(NOTES) == "1.0", 60)
-    p.open_controls(p.SECOND)
-    need(p.badge("Notes") == "Blocked", "removed and installed again: still on the blocked list")
-    need(p.badge("Games") == "Blocked" and p.badge("Maps") == "Car only", "off: the choices and the password are kept")
-    p.switch(True)
-    for pkg in (GAMES, NOTES, MAPS):
-        p.blocked(pkg, f"{pkg}, on again")
-    kept_off("On again")
+            key("DPAD_RIGHT")
+            time.sleep(2)
+        need(p.badge("Notes") == "New", "the removed app is in the Store's New tab")
+        shot("store-new")
+        p.go("Notes")
+        key("SOFT_RIGHT")
+        until("Notes is back", lambda: p.version(NOTES) == "1.0", 60)
+        p.open_controls(p.SECOND)
+        need(p.badge("Notes") == "Blocked", "removed and installed again: still on the blocked list")
+        need(p.badge("Games") == "Blocked" and p.badge("Maps") == "Car only", "off: the choices and the password are kept")
+        p.switch(True)
+        for pkg in (GAMES, NOTES, MAPS):
+            p.blocked(pkg, f"{pkg}, on again")
+        kept_off("On again")
     for pkg in (STORE, LAUNCHER, SETTINGS, CAR, GAMES):
         p.base.check_crash(pkg)
+    p.finish()
     print("PASS: parental controls with the real Launcher, Car and Settings.")
 
 

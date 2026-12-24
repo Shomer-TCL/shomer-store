@@ -1,5 +1,6 @@
 """Parental controls on Android 11 with the Store as the real device owner, a small release list served from this
 machine, and small test apps: the block, only in the car, required updates, the password, off and on again, restart."""
+import contextlib
 import functools
 import http.server
 import importlib.util
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 
 spec = importlib.util.spec_from_file_location("base", pathlib.Path(__file__).with_name("android-e2e.py"))
 base = importlib.util.module_from_spec(spec)
@@ -172,10 +174,38 @@ def ok(what):
     print("PASS:", what, flush=True)
 
 
+failures = []
+
+
+def fail(what):
+    print("FAILED:", what, flush=True)
+    failures.append(what)
+    if len(failures) <= 25:
+        try:
+            base.shot(f"failed-{len(failures)}")
+        except Exception as e:
+            print("no picture:", e, flush=True)
+
+
 def need(condition, what):
-    if not condition:
-        raise RuntimeError("FAILED: " + what)
-    ok(what)
+    """A check that fails is told at the end; the ones after it still run."""
+    ok(what) if condition else fail(what)
+
+
+@contextlib.contextmanager
+def part(name):
+    """A part that can't go on doesn't stop the parts after it."""
+    print("----", name, flush=True)
+    try:
+        yield
+    except Exception as e:
+        where = traceback.extract_tb(e.__traceback__)
+        fail(f"{name}: {e} ({', '.join(str(f.lineno) for f in where if f.name in ('main', 'kept_off'))})")
+
+
+def finish():
+    if failures:
+        raise RuntimeError(f"{len(failures)} failed:\n  " + "\n  ".join(failures))
 
 
 # ---- the release list --------------------------------------------------------------------------------------
@@ -437,214 +467,215 @@ def main():
         need(opens(pkg) == 1, f"{pkg} opens before any block")
         need(notified(pkg), f"{pkg} has a notification")
 
-    # ---- the look
-    store()
-    until("the published list", lambda: badge("Radio") == "Update", 60)
-    shot("01-updates")
-    key("DPAD_RIGHT")
-    time.sleep(1.5)
-    need({"Games", "Maps", "Radio"} <= set(titles() + [focused()]) or "Games" in titles(), "Installed lists the test apps")
-    shot("02-installed")
-    key("DPAD_RIGHT")
-    time.sleep(1.5)
-    need(visible("New ") and "Games" not in titles(), "New has a count and nothing that is installed")
-    shot("03-new")
-    key("DPAD_CENTER")
-    until("an app page", lambda: field("soft_left") == "Options")
-    shot("04-new-app-page")
-    key("BACK")
-    key("DPAD_RIGHT")
-    time.sleep(1.5)
-    pick("Radio")
-    until("Radio's page", lambda: field("screen_title") == "Radio" and field("soft_right") == "Update")
-    shot("05-update-page")
-    key("SOFT_LEFT")
-    time.sleep(1)
-    shot("06-options")
-    key("BACK", "BACK")
-    key("SOFT_LEFT")
-    time.sleep(1)
-    shot("07-menu")
-    key("BACK")
-
-    # ---- the first password, typed twice
-    open_controls()
-    until("the new password", lambda: visible("New password"))
-    shot("10-new-password")
-    enter("12")
-    need(visible("Too short"), "a short password is refused")
-    key("DEL", "DEL")
-    enter(FIRST)
-    enter(WRONG)
-    need(visible("They were not the same."), "two different passwords are refused")
-    enter(FIRST)
-    enter(FIRST)
-    until("the explanation", lambda: visible("How it works"))
-    shot("11-how-it-works")
-    key("BACK")
-    until("the list", lambda: badge("Parental controls") == "Off")
-    need("Store" not in titles() and "Car" not in titles(), "the Store and Car are not offered for blocking")
-    choose("Games", "Blocked", "Blocked")
-    choose("Maps", "Only in the car", "Car only")
-    need(not hidden(GAMES) and not hidden(MAPS), "choices alone block nothing while the controls are off")
-    shot("12-choices-off")
-    switch(True)
-    shot("13-on")
-
-    # ---- blocked
-    blocked(GAMES, "Blocked")
-    blocked(MAPS, "Only in the car")
-    need(opens(RADIO) == 2, "an allowed app still opens")
-
-    # ---- installs and updates are off
-    store()
-    shot("20-store-while-on")
-    need(visible("Parental controls are on"), "the Store says so on its first screen")
-    seen = set()
-    for _ in range(3):
-        for _ in range(4):
-            seen.update(titles())
-            key("DPAD_DOWN")
+    with part('the look'):
+        store()
+        until("the published list", lambda: badge("Radio") == "Update", 60)
+        shot("01-updates")
         key("DPAD_RIGHT")
         time.sleep(1.5)
-    need(not {"Games", "Maps"} & seen, "blocked apps are in no tab of the Store")
-    store()
-    while not visible("Updates"):
-        key("DPAD_LEFT")
-    pick("Radio")
-    until("Radio's page", lambda: field("screen_title") == "Radio")
-    time.sleep(1)
-    need("Update is off" in titles() and field("soft_right") != "Update", "Radio's page has no Update and says why")
-    shot("21-update-off")
-    store()
-    menu("Install from file")
-    until("the reason", lambda: visible("Installing is off"))
-    shot("22-file-off")
-    adb("push", str(APPS / f"{RADIO}-2.0.apk"), "/data/local/tmp/radio.apk")
-    need("Success" not in shell("pm install -r /data/local/tmp/radio.apk") and version(RADIO) == "1.0", "an install around the Store is refused")
-
-    # ---- a required update goes through, and does not unblock
-    publish(GAMES, "Games", "2.0", force=True)
-    shell(f"cmd jobscheduler run -f {STORE} 3001")
-    until("the required update of a blocked app", lambda: version(GAMES) == "2.0", 90)
-    time.sleep(3)
-    blocked(GAMES, "Blocked, after its required update")
-    need(version(RADIO) == "1.0", "the ordinary update stayed out")
-
-    # ---- the car
-    denied = shell("content call --uri content://com.shomer.store.parental --method list")
-    need("Not allowed" in denied or "SecurityException" in denied, "nobody else may ask the Store about it")
-    answer = car("car_open", GAMES)
-    need("ok=false" in answer and "start=false" in answer, "the car cannot open a blocked app")
-    answer = car("car_open", MAPS)
-    need("ok=true" in answer and "start=true" in answer, "the car opens an only-in-the-car app")
-    time.sleep(2)
-    need(not hidden(MAPS), "it is let out while the car shows it")
-    car("car_closed")
-    blocked(MAPS, "Only in the car, after the car closed")
-    car("car_open", MAPS)
-    need(not hidden(MAPS), "let out again")
-    key("HOME")
-    shell(f"kill -9 $(pidof {CAR})")
-    blocked(MAPS, "Only in the car, after the Car app died")
-
-    # ---- the password
-    open_controls()
-    until("the password", lambda: visible("Parental controls password"))
-    need("Games" not in titles(), "nothing shows before the password")
-    shot("30-password")
-    enter(WRONG)
-    need(visible("Wrong password."), "a wrong password is refused")
-    shot("31-wrong")
-    for _ in range(4):
-        enter(WRONG)
-    need(visible("Too many wrong tries"), "five wrong tries make you wait")
-    shot("32-wait")
-    enter(FIRST)
-    need(visible("Too many wrong tries"), "even the right one has to wait")
-    until("the wait is over", lambda: not visible("Too many wrong tries"), 60)
-    key(*["DEL"] * 12)
-    enter(FIRST)
-    until("the list", lambda: badge("Parental controls") == "On")
-    ok("the right password opens it")
-    key("HOME")
-    launch(STORE + "/.MainActivity")
-    time.sleep(2)
-    need("Parental controls" not in titles(), "leaving closes it")
-
-    # ---- changing the password
-    open_controls(FIRST)
-    menu("Change password")
-    enter(WRONG)
-    need(visible("Wrong password."), "changing needs the present password")
-    enter(FIRST)
-    until("the new password", lambda: visible("New password"))
-    enter(SECOND)
-    enter(SECOND)
-    until("back in the list", lambda: badge("Parental controls") == "On")
-    open_controls()
-    enter(FIRST)
-    need(visible("Wrong password."), "the old password is gone")
-    enter(SECOND)
-    until("the list", lambda: badge("Parental controls") == "On")
-    ok("the new password works")
-
-    # ---- uninstalling
-    need("Success" not in shell(f"pm uninstall {RADIO}"), "an uninstall around the password is refused")
-    store()
-    while not any(t in titles() for t in ("Radio",)):
-        key("DPAD_LEFT")
+        need({"Games", "Maps", "Radio"} <= set(titles() + [focused()]) or "Games" in titles(), "Installed lists the test apps")
+        shot("02-installed")
+        key("DPAD_RIGHT")
         time.sleep(1.5)
-    pick("Radio")
-    until("Radio's page", lambda: field("screen_title") == "Radio")
-    time.sleep(1)
-    menu("Uninstall")
-    pick("Uninstall")
-    until("the password", lambda: visible("Parental controls password"))
-    shot("40-uninstall-password")
-    key("SOFT_LEFT")
-    time.sleep(1)
-    need(version(RADIO) == "1.0", "without the password it stays")
+        need(visible("New ") and "Games" not in titles(), "New has a count and nothing that is installed")
+        shot("03-new")
+        key("DPAD_CENTER")
+        until("an app page", lambda: field("soft_left") == "Options")
+        shot("04-new-app-page")
+        key("BACK")
+        key("DPAD_RIGHT")
+        time.sleep(1.5)
+        pick("Radio")
+        until("Radio's page", lambda: field("screen_title") == "Radio" and field("soft_right") == "Update")
+        shot("05-update-page")
+        key("SOFT_LEFT")
+        time.sleep(1)
+        shot("06-options")
+        key("BACK", "BACK")
+        key("SOFT_LEFT")
+        time.sleep(1)
+        shot("07-menu")
+        key("BACK")
 
-    # ---- Android starts again
-    restart()
-    blocked(GAMES, "Blocked, after Android started again")
-    blocked(MAPS, "Only in the car, after Android started again")
+    with part('the first password, typed twice'):
+        open_controls()
+        until("the new password", lambda: visible("New password"))
+        shot("10-new-password")
+        enter("12")
+        need(visible("Too short"), "a short password is refused")
+        key("DEL", "DEL")
+        enter(FIRST)
+        enter(WRONG)
+        need(visible("They were not the same."), "two different passwords are refused")
+        enter(FIRST)
+        enter(FIRST)
+        until("the explanation", lambda: visible("How it works"))
+        shot("11-how-it-works")
+        key("BACK")
+        until("the list", lambda: badge("Parental controls") == "Off")
+        need("Store" not in titles() and "Car" not in titles(), "the Store and Car are not offered for blocking")
+        choose("Games", "Blocked", "Blocked")
+        choose("Maps", "Only in the car", "Car only")
+        need(not hidden(GAMES) and not hidden(MAPS), "choices alone block nothing while the controls are off")
+        shot("12-choices-off")
+        switch(True)
+        shot("13-on")
 
-    # ---- off, and on again
-    open_controls(SECOND)
-    need(badge("Games") == "Blocked" and badge("Maps") == "Car only", "the choices are still there")
-    switch(False)
-    shot("50-off-again")
-    need(badge("Games") == "Blocked" and badge("Maps") == "Car only", "off keeps the choices")
-    need(opens(GAMES) == 2, "off: the blocked app opens and has its data")
-    need(opens(MAPS) >= 2, "off: the only-in-the-car app opens and has its data")
-    need(in_launcher(GAMES) and in_launcher(MAPS), "off: both are back among the launcher's apps")
-    store()
-    until("Radio's update", lambda: badge("Radio") == "Update", 60)
-    go("Radio")
-    need(field("soft_right") == "Update", "off: Update is there")
-    key("SOFT_RIGHT")
-    time.sleep(0.5)
-    shot("51-updating")
-    until("Radio 2.0", lambda: version(RADIO) == "2.0", 60)
-    ok("off: the update installs")
-    open_controls(SECOND)
-    switch(True)
-    blocked(GAMES, "On again: Blocked")
-    blocked(MAPS, "On again: Only in the car")
-    open_controls(SECOND)
-    choose("Games", "Allowed", "Allowed")
-    need(opens(GAMES) == 3, "allowing one app opens it, data kept")
-    blocked(MAPS, "the other stays blocked")
+    with part('blocked'):
+        blocked(GAMES, "Blocked")
+        blocked(MAPS, "Only in the car")
+        need(opens(RADIO) == 2, "an allowed app still opens")
 
-    prefs = shell(f"cat /data/data/{STORE}/shared_prefs/*.xml")
-    need(FIRST not in prefs and SECOND not in prefs, "no password in the Store's files")
-    need("hash" in prefs, "only its hash")
-    log = shell("logcat -d")
-    need(FIRST not in log and SECOND not in log, "no password in the log")
+    with part('installs and updates are off'):
+        store()
+        shot("20-store-while-on")
+        need(visible("Parental controls are on"), "the Store says so on its first screen")
+        seen = set()
+        for _ in range(3):
+            for _ in range(4):
+                seen.update(titles())
+                key("DPAD_DOWN")
+            key("DPAD_RIGHT")
+            time.sleep(1.5)
+        need(not {"Games", "Maps"} & seen, "blocked apps are in no tab of the Store")
+        store()
+        while not visible("Updates"):
+            key("DPAD_LEFT")
+        pick("Radio")
+        until("Radio's page", lambda: field("screen_title") == "Radio")
+        time.sleep(1)
+        need("Update is off" in titles() and field("soft_right") != "Update", "Radio's page has no Update and says why")
+        shot("21-update-off")
+        store()
+        menu("Install from file")
+        until("the reason", lambda: visible("Installing is off"))
+        shot("22-file-off")
+        adb("push", str(APPS / f"{RADIO}-2.0.apk"), "/data/local/tmp/radio.apk")
+        need("Success" not in shell("pm install -r /data/local/tmp/radio.apk") and version(RADIO) == "1.0", "an install around the Store is refused")
+
+    with part('a required update goes through, and does not unblock'):
+        publish(GAMES, "Games", "2.0", force=True)
+        shell(f"cmd jobscheduler run -f {STORE} 3001")
+        until("the required update of a blocked app", lambda: version(GAMES) == "2.0", 90)
+        time.sleep(3)
+        blocked(GAMES, "Blocked, after its required update")
+        need(version(RADIO) == "1.0", "the ordinary update stayed out")
+
+    with part('the car'):
+        denied = shell("content call --uri content://com.shomer.store.parental --method list")
+        need("Not allowed" in denied or "SecurityException" in denied, "nobody else may ask the Store about it")
+        answer = car("car_open", GAMES)
+        need("ok=false" in answer and "start=false" in answer, "the car cannot open a blocked app")
+        answer = car("car_open", MAPS)
+        need("ok=true" in answer and "start=true" in answer, "the car opens an only-in-the-car app")
+        time.sleep(2)
+        need(not hidden(MAPS), "it is let out while the car shows it")
+        car("car_closed")
+        blocked(MAPS, "Only in the car, after the car closed")
+        car("car_open", MAPS)
+        need(not hidden(MAPS), "let out again")
+        key("HOME")
+        shell(f"kill -9 $(pidof {CAR})")
+        blocked(MAPS, "Only in the car, after the Car app died")
+
+    with part('the password'):
+        open_controls()
+        until("the password", lambda: visible("Parental controls password"))
+        need("Games" not in titles(), "nothing shows before the password")
+        shot("30-password")
+        enter(WRONG)
+        need(visible("Wrong password."), "a wrong password is refused")
+        shot("31-wrong")
+        for _ in range(4):
+            enter(WRONG)
+        need(visible("Too many wrong tries"), "five wrong tries make you wait")
+        shot("32-wait")
+        enter(FIRST)
+        need(visible("Too many wrong tries"), "even the right one has to wait")
+        until("the wait is over", lambda: not visible("Too many wrong tries"), 60)
+        key(*["DEL"] * 12)
+        enter(FIRST)
+        until("the list", lambda: badge("Parental controls") == "On")
+        ok("the right password opens it")
+        key("HOME")
+        launch(STORE + "/.MainActivity")
+        time.sleep(2)
+        need("Parental controls" not in titles(), "leaving closes it")
+
+    with part('changing the password'):
+        open_controls(FIRST)
+        menu("Change password")
+        enter(WRONG)
+        need(visible("Wrong password."), "changing needs the present password")
+        enter(FIRST)
+        until("the new password", lambda: visible("New password"))
+        enter(SECOND)
+        enter(SECOND)
+        until("back in the list", lambda: badge("Parental controls") == "On")
+        open_controls()
+        enter(FIRST)
+        need(visible("Wrong password."), "the old password is gone")
+        enter(SECOND)
+        until("the list", lambda: badge("Parental controls") == "On")
+        ok("the new password works")
+
+    with part('uninstalling'):
+        need("Success" not in shell(f"pm uninstall {RADIO}"), "an uninstall around the password is refused")
+        store()
+        while not any(t in titles() for t in ("Radio",)):
+            key("DPAD_LEFT")
+            time.sleep(1.5)
+        pick("Radio")
+        until("Radio's page", lambda: field("screen_title") == "Radio")
+        time.sleep(1)
+        menu("Uninstall")
+        pick("Uninstall")
+        until("the password", lambda: visible("Parental controls password"))
+        shot("40-uninstall-password")
+        key("SOFT_LEFT")
+        time.sleep(1)
+        need(version(RADIO) == "1.0", "without the password it stays")
+
+    with part('Android starts again'):
+        restart()
+        blocked(GAMES, "Blocked, after Android started again")
+        blocked(MAPS, "Only in the car, after Android started again")
+
+    with part('off, and on again'):
+        open_controls(SECOND)
+        need(badge("Games") == "Blocked" and badge("Maps") == "Car only", "the choices are still there")
+        switch(False)
+        shot("50-off-again")
+        need(badge("Games") == "Blocked" and badge("Maps") == "Car only", "off keeps the choices")
+        need(opens(GAMES) == 2, "off: the blocked app opens and has its data")
+        need(opens(MAPS) >= 2, "off: the only-in-the-car app opens and has its data")
+        need(in_launcher(GAMES) and in_launcher(MAPS), "off: both are back among the launcher's apps")
+        store()
+        until("Radio's update", lambda: badge("Radio") == "Update", 60)
+        go("Radio")
+        need(field("soft_right") == "Update", "off: Update is there")
+        key("SOFT_RIGHT")
+        time.sleep(0.5)
+        shot("51-updating")
+        until("Radio 2.0", lambda: version(RADIO) == "2.0", 60)
+        ok("off: the update installs")
+        open_controls(SECOND)
+        switch(True)
+        blocked(GAMES, "On again: Blocked")
+        blocked(MAPS, "On again: Only in the car")
+        open_controls(SECOND)
+        choose("Games", "Allowed", "Allowed")
+        need(opens(GAMES) == 3, "allowing one app opens it, data kept")
+        blocked(MAPS, "the other stays blocked")
+
+        prefs = shell(f"cat /data/data/{STORE}/shared_prefs/*.xml")
+        need(FIRST not in prefs and SECOND not in prefs, "no password in the Store's files")
+        need("hash" in prefs, "only its hash")
+        log = shell("logcat -d")
+        need(FIRST not in log and SECOND not in log, "no password in the log")
     for pkg in (STORE, GAMES, CAR):
         base.check_crash(pkg)
+    finish()
     print("PASS: parental controls.")
 
 
