@@ -286,6 +286,32 @@ def main():
     p.blocked(MAPS, "after Car died")
     pull_car_pictures()
 
+    # ---- uninstalling from Settings, as a way round
+    settings("apps")
+    walk(SETTINGS, "Radio")
+    key("DPAD_CENTER")
+    time.sleep(2)
+    shot("settings-app")
+    try:
+        walk(SETTINGS, "Uninstall")
+    except RuntimeError:
+        ok("on: Settings has no Uninstall on an app's page")
+    else:
+        key("DPAD_CENTER")
+        time.sleep(2)
+        shot("settings-uninstall")
+        for move in (None, "DPAD_RIGHT", "DPAD_RIGHT", "DPAD_DOWN"):
+            if move:
+                key(move)
+            if any(n.get("focused") == "true" and n.get("text", "").upper() == "OK" for n in ui().iter("node")):
+                key("DPAD_CENTER")
+                break
+        time.sleep(4)
+        shot("settings-uninstall-after")
+        need(p.version(RADIO) == "1.0", "on: Uninstall in Settings removes nothing")
+    for pkg in (GAMES, MAPS, RADIO):
+        need("Success" not in shell(f"pm uninstall {pkg}") and p.version(pkg) == "1.0", f"on: Android refuses to uninstall {pkg}")
+
     # ---- installs, an ordinary update, a required update
     p.publish(RADIO, "Radio", "2.0")
     p.publish(GAMES, "Games", "2.0", force=True)
@@ -324,7 +350,21 @@ def main():
     need("Games" not in names and "Games" in launcher_hidden(), "off: the one hidden by hand is back in Hidden apps, not in Apps")
     for pkg in (GAMES, NOTES, MAPS):
         need(p.opens(pkg) == 2, f"off: {pkg} opens and kept its data")
+    need("Success" in shell(f"pm uninstall {NOTES}"), "off: an app on the blocked list can be removed")
+    p.publish(NOTES, "Notes", "1.0")
+    p.store()
+    for _ in range(12):
+        if "Notes" in p.titles():
+            break
+        key("DPAD_RIGHT")
+        time.sleep(2)
+    need(p.badge("Notes") == "New", "the removed app is in the Store's New tab")
+    shot("store-new")
+    p.go("Notes")
+    key("SOFT_RIGHT")
+    until("Notes is back", lambda: p.version(NOTES) == "1.0", 60)
     p.open_controls(p.SECOND)
+    need(p.badge("Notes") == "Blocked", "removed and installed again: still on the blocked list")
     need(p.badge("Games") == "Blocked" and p.badge("Maps") == "Car only", "off: the choices and the password are kept")
     p.switch(True)
     for pkg in (GAMES, NOTES, MAPS):

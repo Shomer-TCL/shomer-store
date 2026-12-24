@@ -4,8 +4,10 @@ import functools
 import http.server
 import importlib.util
 import json
+import os
 import pathlib
 import re
+import socket
 import subprocess
 import threading
 import time
@@ -36,21 +38,85 @@ def host(*cmd):
         return "no answer in 20 s"
 
 
+# When the Store becomes the phone's owner it has Android stop adbd (ctl.stop, seen in the emulator's own log). The
+# emulator's adb link doesn't get over that, even with adbd running again. So after "adb root" the checks talk to
+# adbd over the network instead, where a stopped adbd simply closes the connection and a new one can be made.
+TCP = "127.0.0.1:5600"
+RELAY = """echo $$ > /acct/cgroup.procs
+cd /data/local/tmp
+while true; do
+  rm -f pipe; mkfifo pipe
+  toybox nc 10.0.2.2 5701 < pipe | toybox nc 127.0.0.1 5555 > pipe
+  sleep 1
+done
+"""
+relayed = False
+
+
+def relay():
+    """The way in when the emulator's own port redirection doesn't reach adbd: the emulator calls out to here."""
+    inside = socket.create_server(("0.0.0.0", 5701), backlog=1)
+    outside = socket.create_server(("127.0.0.1", 5602))
+
+    def copy(a, b):
+        try:
+            while data := a.recv(65536):
+                b.sendall(data)
+        except OSError:
+            pass
+        for s in (a, b):
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def serve():
+        while True:
+            here, _ = outside.accept()
+            there, _ = inside.accept()
+            for pair in ((here, there), (there, here)):
+                threading.Thread(target=copy, args=pair, daemon=True).start()
+    threading.Thread(target=serve, daemon=True).start()
+
+
+def connect(tries=20):
+    for _ in range(tries):
+        host("adb", "disconnect", TCP)
+        host("adb", "connect", TCP)
+        if host("adb", "-s", TCP, "shell", "echo ready") == "ready":
+            return True
+        time.sleep(1.5)
+    return False
+
+
+def over_the_network():
+    global TCP, relayed
+    print(host("adb", "emu", "redir", "add", "tcp:5600:5555"), flush=True)
+    if not connect(3):
+        (OUT / "relay.sh").write_text(RELAY)
+        adb("push", str(OUT / "relay.sh"), "/data/local/tmp/relay.sh")
+        host("adb", "disconnect", TCP)
+        relay()
+        shell("setsid nohup sh /data/local/tmp/relay.sh >/dev/null 2>&1 </dev/null &")
+        TCP, relayed = "127.0.0.1:5602", True
+        if not connect(6):
+            raise RuntimeError("adbd can't be reached over the network either")
+    os.environ["ANDROID_SERIAL"] = TCP
+    ok(f"adb over the network ({'the relay' if relayed else 'the emulator redirection'})")
+
+
 def reconnect(args):
     """adb gave no answer. Says whether Android itself still runs, by ways that need no adbd (the emulator's own
     console and its log written on this side), and then makes a new connection."""
     print(f"NO ANSWER: adb {args}\n  adb devices: {host('adb', 'devices')}", flush=True)
-    print(f"  picture by the emulator's console: {host('adb', 'emu', 'screenrecord', 'screenshot', str(OUT.resolve()))}", flush=True)
+    print(f"  picture by the emulator's console: {host('adb', '-s', 'emulator-5554', 'emu', 'screenrecord', 'screenshot', str(OUT.resolve()))}", flush=True)
     log = pathlib.Path("smoke-out/guest-logcat.txt")
     if log.exists():
-        size = log.stat().st_size
-        time.sleep(5)
-        print(f"  Android's log grew by {log.stat().st_size - size} bytes in 5 s; its end:", flush=True)
+        print("  the end of Android's own log:", flush=True)
         print("\n".join("    " + x for x in log.read_text(errors="replace").splitlines()[-12:]), flush=True)
-    host("adb", "kill-server")
-    host("adb", "start-server")
-    host("adb", "wait-for-device")
-    print("  after a new connection: " + host("adb", "shell", "uptime; date +%T; getprop init.svc.adbd; tail -5 /data/local/tmp/keep.log"), flush=True)
+    if not connect():
+        raise RuntimeError(f"adb gave no answer to {args} and could not connect again")
+    print("  connected again: " + host("adb", "shell", "uptime; tail -3 /data/local/tmp/keep.log"), flush=True)
 
 
 def adb(*args, check=True, wait=60):
@@ -59,13 +125,12 @@ def adb(*args, check=True, wait=60):
         try:
             r = subprocess.run(["adb", *args], timeout=wait, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         except subprocess.TimeoutExpired:
-            if attempt >= 3:
+            if attempt >= 2:
                 raise
             reconnect(args)
             continue
-        if r.returncode and re.search(r"device offline|no devices|not found$|error: closed|device still", r.stdout.strip()) \
-                and "inaccessible" not in r.stdout:
-            time.sleep(2)
+        if r.returncode and re.search(r"device offline|no devices|device '.*' not found$|error: closed|device still", r.stdout.strip()):
+            connect() if os.environ.get("ANDROID_SERIAL") == TCP else time.sleep(2)
             continue
         if check and r.returncode:
             raise RuntimeError(f"{args}: {r.stdout}")
@@ -304,6 +369,8 @@ def prepare(names):
     (OUT / "keep.sh").write_text(KEEP)
     adb("push", str(OUT / "keep.sh"), "/data/local/tmp/keep.sh")
     shell("setsid nohup sh /data/local/tmp/keep.sh >/data/local/tmp/keep.log 2>&1 </dev/null &")
+    time.sleep(2)
+    over_the_network()
     result = shell(f"dpm set-device-owner {STORE}/.core.AdminReceiver", wait=25)
     print(result, flush=True)
     time.sleep(8)
