@@ -47,7 +47,17 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".AppActivity" android:exported="false" />
+        <!-- Settings opens an app's page here (extra "pkg"); the page itself only shows and asks. -->
+        <activity android:name=".AppActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="com.shomer.store.action.APP" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".ParentalActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
         <activity android:name=".PermissionsActivity" android:exported="false" />
         <activity android:name=".FilePickerActivity" android:exported="false" />
 
@@ -84,6 +94,12 @@
         <receiver android:name=".core.DeveloperUnlockExpiryReceiver" android:exported="false" />
         <receiver android:name=".core.SweepReceiver" android:exported="false" />
         <receiver android:name=".core.SessionResultReceiver" android:exported="false" />
+
+        <!-- Answers only Car, the Launcher and Settings, by their signature (checked on every call). -->
+        <provider
+            android:name=".core.ParentalProvider"
+            android:authorities="com.shomer.store.parental"
+            android:exported="true" />
 
         <service
             android:name=".core.DeveloperUnlockService"

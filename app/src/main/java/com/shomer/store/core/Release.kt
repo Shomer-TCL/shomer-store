@@ -11,6 +11,7 @@ data class Release(
     val size: Long,
     val tag: String,
     val title: String,
+    val body: String = "",
 )
 
 /** All releases of one package, newest first. */

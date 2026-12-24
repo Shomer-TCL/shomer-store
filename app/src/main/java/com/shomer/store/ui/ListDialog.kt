@@ -2,11 +2,9 @@ package com.shomer.store.ui
 
 import android.app.Dialog
 import android.content.Context
-import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.ViewGroup
 import android.widget.LinearLayout
-import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.shomer.store.R
@@ -16,13 +14,15 @@ import com.shomer.store.dpad.OkHoldTracker
 
 /**
  * A key-driven list dialog used for menus and confirmations. Picking a row closes the
- * dialog first, then runs the row's action. Back or either soft key closes it.
+ * dialog first, then runs the row's action. The right soft key does the same as OK; the left one and Back close it.
  */
 class ListDialog(context: Context, private val heading: String?, private val rows: List<Row>) :
     Dialog(context, R.style.StoreDialog) {
 
     private lateinit var list: RecyclerView
+    private lateinit var adapter: RowAdapter
     private val dismissPress = OkHoldTracker()
+    private val mainPress = OkHoldTracker()
     private var actionAccepted = false
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
@@ -30,7 +30,7 @@ class ListDialog(context: Context, private val heading: String?, private val row
         val d = { v: Float -> Ui.dp(context, v) }
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, d(6f), 0, d(6f))
+            setPadding(0, d(6f), 0, 0)
         }
         if (!heading.isNullOrEmpty()) {
             root.addView(Ui.text(context, 15f, R.color.fg, bold = true).apply {
@@ -39,7 +39,7 @@ class ListDialog(context: Context, private val heading: String?, private val row
                 setPadding(d(12f), d(4f), d(12f), d(6f))
             })
         }
-        val adapter = RowAdapter(context, compact = true)
+        adapter = RowAdapter(context, compact = true)
         adapter.submit(rows.map { row ->
             row.copy(
                 onClick = row.onClick?.let { action -> { activate(action) } },
@@ -48,16 +48,14 @@ class ListDialog(context: Context, private val heading: String?, private val row
         })
         list = RecyclerView(context).apply {
             layoutManager = LinearLayoutManager(context)
-            this.adapter = adapter
+            this.adapter = this@ListDialog.adapter
             itemAnimator = null
             clipToPadding = false
             clipChildren = false
         }
         root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        root.addView(Ui.text(context, 11f, R.color.dim).apply {
-            text = "OK select · Back close"
-            setPadding(d(12f), d(4f), d(12f), 0)
-        })
+        root.addView(SoftBar(context).apply { set("Close", "OK", if (rows.any { it.onClick != null }) "Select" else "") },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, d(30f)).apply { topMargin = d(4f) })
         setContentView(root)
         window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         ListKeys.focusFirst(list)
@@ -71,15 +69,20 @@ class ListDialog(context: Context, private val heading: String?, private val row
         action()
     }
 
+    private fun selectFocused() {
+        val row = currentFocus?.let { list.findContainingItemView(it) } ?: return
+        adapter.rowAt(list.getChildAdapterPosition(row))?.onClick?.invoke()
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) dismissPress.cancel()
+        if (!hasFocus) { dismissPress.cancel(); mainPress.cancel() }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_SOFT_RIGHT) {
-            // Same as the left soft key: close on release of our own press.
-            return dismissPress.onOkKey(event, onClick = ::dismiss, onHold = null)
+            // On release of our own press, like OK.
+            return mainPress.onOkKey(event, onClick = ::selectFocused, onHold = null)
         }
         if (ListKeys.step(list, currentFocus, event)) return true
         if (DpadKeys.isMenu(event.keyCode)) {

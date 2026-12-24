@@ -1,6 +1,8 @@
 package com.shomer.store.ui
 
 import android.app.Activity
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.LayerDrawable
 import android.os.Bundle
 import android.text.TextUtils
 import android.view.Gravity
@@ -9,7 +11,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.shomer.store.R
@@ -18,33 +19,37 @@ import com.shomer.store.dpad.ListKeys
 import com.shomer.store.dpad.MenuKeyPress
 
 /**
- * Base screen: a title (with optional tab pills and a status line), one list of cards,
- * and a footer naming the soft keys (left: [footer], blank when the screen has no menu; a hint;
- * right: Back). Left soft key / Menu opens [onMenu]; Up/Down move
- * one card; Left/Right go to [onLeftRight]; the right soft key is Back. While [keysBlocked] every
- * key but Back and the right soft key is swallowed (an install in progress shows on its card instead of in a dialog).
+ * Base screen: a title (or a page's own [top]), optional tabs, a status line, one list of cards and the
+ * soft-key bar. Left soft key / Menu opens [onMenu]; the right soft key does the main action ([onMain]);
+ * Up/Down move one card; Left/Right go to [onLeftRight]; Back goes back. While [keysBlocked] every key but
+ * Back is swallowed (an install in progress shows on its card instead of in a dialog).
  */
 abstract class ListScreen : Activity() {
 
     protected lateinit var header: TextView
+    /** Room for a page's own top (icon, name, progress) in place of the title. */
+    protected lateinit var top: LinearLayout
     protected lateinit var subheader: TextView
     protected lateinit var tabBar: LinearLayout
-    protected lateinit var footer: TextView
-    protected lateinit var footerHint: TextView
-    /** Right soft key label: that key is Back on every screen. */
-    protected lateinit var footerRight: TextView
+    protected lateinit var soft: SoftBar
     protected lateinit var list: RecyclerView
     protected lateinit var adapter: RowAdapter
     private val menuPress = MenuKeyPress()
+    private val mainPress = MenuKeyPress()
     var keysBlocked = false
         set(value) {
             field = value
-            if (value) menuPress.cancel()
+            if (value) cancelPresses()
         }
+
+    private fun cancelPresses() {
+        menuPress.cancel()
+        mainPress.cancel()
+    }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) menuPress.cancel()
+        if (!hasFocus) cancelPresses()
     }
 
     private fun d(v: Float) = Ui.dp(this, v)
@@ -58,68 +63,61 @@ abstract class ListScreen : Activity() {
             setBackgroundColor(getColor(R.color.bg))
         }
         header = Ui.text(this, 17f, R.color.fg, bold = true).apply {
-            setPadding(d(12f), d(8f), d(12f), d(2f))
+            id = R.id.screen_title
+            setPadding(d(12f), d(8f), d(12f), d(6f))
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
+        top = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
         tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(d(10f), d(4f), d(10f), d(2f))
             visibility = View.GONE
         }
         subheader = Ui.text(this, 12f, R.color.warn).apply {
-            setPadding(d(12f), d(2f), d(12f), 0)
+            id = R.id.screen_status
+            setPadding(d(12f), d(5f), d(12f), d(1f))
             maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
             visibility = View.GONE
         }
-        adapter = RowAdapter(this)
+        adapter = RowAdapter(this) { onRowFocused(it) }
         list = RecyclerView(this).apply {
             layoutManager = LinearLayoutManager(this@ListScreen)
             adapter = this@ListScreen.adapter
             itemAnimator = null
             descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
             clipToPadding = false
-            clipChildren = false
+            setHasFixedSize(true)
             setPadding(0, d(4f), 0, d(4f))
         }
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(getColor(R.color.surface))
-            setPadding(d(10f), d(4f), d(10f), d(4f))
-        }
-        footer = Ui.text(this, 12f, R.color.fg, bold = true).apply { text = "Menu" }
-        footerHint = Ui.text(this, 12f, R.color.dim).apply {
-            gravity = Gravity.END
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        footerRight = Ui.text(this, 12f, R.color.fg, bold = true).apply { text = "Back" }
-        bar.addView(footer)
-        bar.addView(footerHint, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginStart = d(8f); marginEnd = d(8f)
-        })
-        bar.addView(footerRight)
+        soft = SoftBar(this)
         root.addView(header)
+        root.addView(top)
         root.addView(tabBar)
         root.addView(subheader)
         root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        root.addView(bar)
+        root.addView(soft, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, d(30f)))
         setContentView(root)
     }
 
-    /** Tab pills under the title: the selected one filled with the accent. */
+    /** Equal tabs under the title: the open one white with a blue line under it. */
     protected fun setTabs(names: List<String>, selected: Int) {
         tabBar.removeAllViews()
         names.forEachIndexed { i, name ->
             val on = i == selected
-            tabBar.addView(Ui.text(this, 12f, if (on) R.color.accent_fg else R.color.dim, bold = on).apply {
+            tabBar.addView(Ui.text(this, 12.5f, if (on) R.color.fg else R.color.dim, bold = true).apply {
                 text = name
-                setPadding(d(10f), d(3f), d(10f), d(4f))
-                background = Ui.pill(this@ListScreen, getColor(if (on) R.color.accent else R.color.bg),
-                    if (on) null else getColor(R.color.chip))
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                .apply { marginEnd = d(4f) })
+                isSelected = on
+                gravity = Gravity.CENTER
+                maxLines = 1
+                setPadding(0, d(4f), 0, d(8f))
+                background = LayerDrawable(arrayOf(
+                    ColorDrawable(getColor(if (on) R.color.accent else R.color.line)), ColorDrawable(getColor(R.color.bg)),
+                )).apply { setLayerInset(1, 0, 0, 0, d(if (on) 2f else 1f)) }
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
         tabBar.visibility = View.VISIBLE
     }
@@ -134,6 +132,8 @@ abstract class ListScreen : Activity() {
     protected fun showRows(rows: List<Row>, keepPosition: Int = focusedPosition()) {
         adapter.submit(rows)
         ListKeys.focusFirst(list, if (keepPosition < 0) 0 else keepPosition)
+        // The same card can keep the focus while what it does has changed: name the soft keys again.
+        list.post { list.post { focusedPosition().let { if (it >= 0) onRowFocused(it) } } }
     }
 
     protected fun focusedPosition(): Int {
@@ -142,44 +142,35 @@ abstract class ListScreen : Activity() {
         return list.getChildAdapterPosition(row)
     }
 
-    protected fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    /** The card at [position] got the focus: the place to name what the soft keys do now. */
+    protected open fun onRowFocused(position: Int) {}
 
     /** Menu for this screen (left soft key / Menu). */
     protected open fun onMenu() {}
 
+    /** The main action (right soft key): what OK does on the focused card, unless the screen has a better one. */
+    protected open fun onMain() {
+        adapter.rowAt(focusedPosition())?.onClick?.invoke()
+    }
+
     /** Left/Right on this screen; return true when handled. */
     protected open fun onLeftRight(event: KeyEvent): Boolean = false
 
-    /** The right soft key went down on this screen, so its release counts as Back. */
-    private var softRightDown = false
+    /** Runs [action] on the release of a press that began in this window, so a key that closed a dialog does nothing here. */
+    private fun softKey(press: MenuKeyPress, event: KeyEvent, action: () -> Unit): Boolean {
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> press.down(event.keyCode, event.deviceId, event.downTime, event.repeatCount)
+            KeyEvent.ACTION_UP -> if (press.up(event.keyCode, event.deviceId, event.downTime, event.isCanceled)) action()
+        }
+        return true
+    }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.keyCode == KeyEvent.KEYCODE_SOFT_RIGHT) {
-            // The right soft key is Back, also while an install runs.
-            when (event.action) {
-                KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) softRightDown = true
-                KeyEvent.ACTION_UP -> {
-                    val press = softRightDown && !event.isCanceled
-                    softRightDown = false
-                    if (press) {
-                        @Suppress("DEPRECATION")
-                        onBackPressed()
-                    }
-                }
-            }
-            return true
-        }
         // Back may leave an inline installation running; keep all other actions blocked here.
         if (keysBlocked && event.keyCode != KeyEvent.KEYCODE_BACK) return true
+        if (event.keyCode == KeyEvent.KEYCODE_SOFT_RIGHT) return softKey(mainPress, event, ::onMain)
+        if (DpadKeys.isMenu(event.keyCode)) return softKey(menuPress, event, ::onMenu)
         if (ListKeys.step(list, currentFocus, event)) return true
-        if (DpadKeys.isMenu(event.keyCode)) {
-            // Open on key-up only after our own key-down, so a key that closed a dialog doesn't reopen it.
-            when (event.action) {
-                KeyEvent.ACTION_DOWN -> menuPress.down(event.keyCode, event.deviceId, event.downTime, event.repeatCount)
-                KeyEvent.ACTION_UP -> if (menuPress.up(event.keyCode, event.deviceId, event.downTime, event.isCanceled)) onMenu()
-            }
-            return true
-        }
         if ((event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) &&
             onLeftRight(event)
         ) return true

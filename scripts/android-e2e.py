@@ -116,11 +116,11 @@ def choose_safe_menu_item(label):
         raise ValueError("Only non-destructive display and About commands are permitted")
     key("MENU")
     until("display-only menu entry", lambda: text_visible(label))
-    for step in range(5):
+    for step in range(8):
         if focused_row(label):
             key("DPAD_CENTER")
             return
-        if step < 4:
+        if step < 7:
             key("DPAD_DOWN")
     raise RuntimeError(f"Refusing to activate a row without exact focus on {label!r}")
 
@@ -212,13 +212,25 @@ def stock_settings_cannot_be_opened():
     until("the app page", lambda: any(text(n) == "com.android.settings" for n in ui().iter("node")))
     shot("store-4-settings-page")
     seen = set()
+    last = None
     for _ in range(25):
         now = titles()
         seen.update(now)
+        if now == last:
+            break
+        last = now
+        key("DPAD_DOWN")
+    if any(n.get("resource-id", "").endswith("/soft_right") and text(n) == "Open" for n in ui().iter("node")):
+        raise RuntimeError("The right soft key opens the stock Settings")
+    # Everything else the app allows is under Options, the left soft key.
+    key("MENU")
+    until("the options", lambda: text_visible("Clear cache"))
+    for _ in range(25):
+        seen.update(titles())
         if focused_row("Permissions"):
             break
         key("DPAD_DOWN")
-    shot("store-5-settings-page-end")
+    shot("store-5-settings-page-options")
     if "Permissions" not in seen or "Open" in seen:
         raise RuntimeError(f"The app page of the stock Settings is wrong: {sorted(seen)}")
     if focused_package() != PACKAGE:
@@ -253,7 +265,7 @@ def main():
     before = adb("shell", "settings", "get", "global", "adb_enabled").strip()
     adb("logcat", "-c")
     launch(ACTIVITY)
-    until("offline Catalog state", lambda: any(text(n).startswith("Offline:") for n in ui().iter("node")))
+    until("offline Catalog state", lambda: any(text(n).startswith("Offline.") for n in ui().iter("node")))
     choose_safe_menu_item("About")
     until("About reports Device owner No", owner_is_no)
     key("BACK")

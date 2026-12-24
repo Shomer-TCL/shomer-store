@@ -2,10 +2,12 @@ package com.shomer.store
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.os.Bundle
 import android.view.KeyEvent
 import com.shomer.store.core.Catalog
 import com.shomer.store.core.Entry
+import com.shomer.store.core.Parental
 import com.shomer.store.core.Policy
 import com.shomer.store.dpad.TabKeys
 import com.shomer.store.ui.AppActions
@@ -17,20 +19,29 @@ import com.shomer.store.ui.toastShort
 import java.text.DateFormat
 import java.util.Date
 
-/** Three tabs (All, Updates, Installed), Left/Right to switch, OK to open an app, hold OK for its actions. */
+/**
+ * Three tabs with their counts: Updates, Installed, New (published, not on this phone). Left/Right switches.
+ * OK opens an app's page, the right soft key does its main action at once, the left one opens the menu,
+ * holding OK shows everything the app allows.
+ */
 class MainActivity : ListScreen() {
 
     private companion object {
         const val STATE_TAB = "store.tab"
         const val STATE_FOCUSED_PACKAGE = "store.focusedPackage"
+        const val UPDATES = 0
+        const val INSTALLED = 1
+        const val NEW = 2
     }
 
-    private val tabs = listOf("All", "Updates", "Installed")
-    private var tab = 0
-    private var entries: List<Entry> = emptyList()
-    private var renderedPackages: List<String> = emptyList()
+    private var tab = INSTALLED
+    /** Nothing pressed since the Store was opened: it may still start on Updates when there are some. */
+    private var untouched = true
+    private var entries: List<Entry>? = null
+    private var shown: List<Entry> = emptyList()
     private var pendingFocusPackage: String? = null
     private var loading = false
+    private var checking = false
     private var pendingReload: Boolean? = null
     private var catalogBuildFailed = false
     private data class InstallProgress(val value: Int, val line: String?)
@@ -44,24 +55,29 @@ class MainActivity : ListScreen() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        tab = (savedInstanceState?.getInt(STATE_TAB) ?: 0).coerceIn(tabs.indices)
-        pendingFocusPackage = savedInstanceState?.getString(STATE_FOCUSED_PACKAGE)
+        savedInstanceState?.let {
+            tab = it.getInt(STATE_TAB, INSTALLED).coerceIn(UPDATES, NEW)
+            untouched = false
+            pendingFocusPackage = it.getString(STATE_FOCUSED_PACKAGE)
+        }
         actions = AppActions(this, onProgress = { pkg, p, line -> showProgress(pkg, p, line) }) { reload(network = false) }
         header.text = "Store"
-        footer.text = "Menu"
-        footerHint.text = "◀ ▶ tabs · hold OK: more"
+        soft.set("Menu", "", "")
+        drawHeader()
+        // What is on the phone shows at once; the published list follows from the network.
+        reload(network = false)
         reload(network = true)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt(STATE_TAB, tab)
-        outState.putString(STATE_FOCUSED_PACKAGE, renderedPackages.getOrNull(focusedPosition()) ?: pendingFocusPackage)
+        outState.putString(STATE_FOCUSED_PACKAGE, shown.getOrNull(focusedPosition())?.packageName ?: pendingFocusPackage)
     }
 
     override fun onResume() {
         super.onResume()
-        if (Catalog.fetchedAt != 0L) reload(network = false)
+        if (entries != null) reload(network = false)
     }
 
     private fun reload(network: Boolean) {
@@ -71,19 +87,23 @@ class MainActivity : ListScreen() {
             return
         }
         loading = true
-        drawHeader(if (network) "Checking for apps…" else null)
+        checking = network
+        drawHeader()
         val sys = showSystem
         Bg.run(this, {
-            if (network || Catalog.fetchedAt == 0L) Catalog.refresh()
-            Catalog.build(this, sys)
+            if (network) Catalog.refresh()
+            // An app behind parental controls shows nowhere but there.
+            Catalog.build(this, sys).filter { !Parental.isBlocked(this, it.packageName) }
         }) { res ->
             loading = false
+            checking = false
             catalogBuildFailed = res.isFailure
             res.getOrNull()?.let { entries = it }
-            drawHeader(null)
-            drawList()
             val followUp = pendingReload
             pendingReload = null
+            if (untouched && tab == INSTALLED && entries.orEmpty().any { it.hasUpdate }) tab = UPDATES
+            drawHeader()
+            drawList()
             if (followUp != null) reload(network = followUp)
         }
     }
@@ -92,107 +112,138 @@ class MainActivity : ListScreen() {
     private fun showProgress(pkg: String, progress: Int?, line: String?) {
         if (progress == null) progressByPackage.remove(pkg)
         else progressByPackage[pkg] = InstallProgress(progress, line)
-        val shown = visible()
         val i = shown.indexOfFirst { it.packageName == pkg }
         if (i >= 0) adapter.update(i, rowFor(shown[i]))
     }
 
-    private fun drawHeader(status: String?) {
-        setTabs(tabs, tab)
-        val note = status
-            ?: if (catalogBuildFailed) "Could not load apps" else null
-            ?: Catalog.releasesError?.let { "Offline: $it" }
-            ?: if (!Policy(this).isDeviceOwner) "Not device owner: limited" else null
-        setStatus(note)
+    private fun inTab(which: Int): List<Entry> = entries.orEmpty().filter {
+        when (which) {
+            UPDATES -> it.hasUpdate
+            INSTALLED -> it.installed
+            else -> !it.installed
+        }
     }
 
-    private fun visible(): List<Entry> = when (tab) {
-        1 -> entries.filter { it.hasUpdate }
-        2 -> entries.filter { it.installed }
-        else -> entries
+    private fun online(): Boolean = getSystemService(ConnectivityManager::class.java)?.activeNetwork != null
+
+    private fun drawHeader() {
+        setTabs(listOf("Updates", "Installed", "New").mapIndexed { i, name ->
+            val n = if (entries == null) 0 else inTab(i).size
+            if (n == 0) name else "$name $n"
+        }, tab)
+        val failed = Catalog.releasesError != null
+        setStatus(when {
+            checking && Catalog.fetchedAt == 0L -> "Checking for updates and new apps…"
+            failed && !online() -> "Offline. Updates and new apps may be missing."
+            failed -> "Could not check for updates and new apps."
+            Parental.isOn(this) -> "Parental controls are on: installs and updates are off."
+            !Policy(this).isDeviceOwner -> "The Store has limited rights on this phone."
+            else -> null
+        })
     }
 
     private fun drawList(resetFocus: Boolean = false) {
         val oldPosition = focusedPosition()
-        val focusedPackage = if (resetFocus) null else renderedPackages.getOrNull(oldPosition) ?: pendingFocusPackage
-        val shown = visible()
-        val rows = shown.map { e -> rowFor(e) }
-        renderedPackages = shown.map { it.packageName }
-        if (rows.isEmpty()) {
+        val focusedPackage = if (resetFocus) null else shown.getOrNull(oldPosition)?.packageName ?: pendingFocusPackage
+        shown = inTab(tab)
+        if (shown.isEmpty()) {
             pendingFocusPackage = focusedPackage
-            if (!loading && catalogBuildFailed) {
-                showRows(listOf(Row("Could not load apps", "OK to retry", onClick = { reload(network = false) })), 0)
-                return
-            }
-            val msg = when {
-                loading -> "Loading…"
-                tab == 1 -> "No updates"
-                else -> "Nothing here"
-            }
-            showRows(listOf(Row(msg)), 0)
-        } else {
-            pendingFocusPackage = null
-            val exactPosition = if (focusedPackage == null) -1 else renderedPackages.indexOf(focusedPackage)
-            showRows(rows, if (exactPosition >= 0) exactPosition else if (resetFocus) 0 else oldPosition)
+            showRows(listOf(emptyRow()), 0)
+            soft.set("Menu", "", if (emptyRow().onClick != null) "Try again" else "")
+            return
         }
+        pendingFocusPackage = null
+        val exact = if (focusedPackage == null) -1 else shown.indexOfFirst { it.packageName == focusedPackage }
+        showRows(shown.map(::rowFor), if (exact >= 0) exact else if (resetFocus) 0 else oldPosition)
+    }
+
+    private fun notice(title: String, text: String?, retry: Boolean = false) =
+        Row(title, text, kind = Row.Kind.NOTICE, onClick = if (retry) ({ reload(network = true) }) else null)
+
+    private fun emptyRow(): Row = when {
+        catalogBuildFailed -> notice("Could not list the apps", "Something went wrong on the phone.", retry = true)
+        entries == null || checking && Catalog.fetchedAt == 0L -> notice("One moment…", "Looking for apps")
+        tab != INSTALLED && Catalog.fetchedAt == 0L && !online() ->
+            notice("You're offline", "Connect to the internet to see updates and new apps.", retry = true)
+        tab != INSTALLED && Catalog.fetchedAt == 0L ->
+            notice("Can't reach the app list", "The internet works, but the list did not load. Try again in a little while.", retry = true)
+        tab == UPDATES -> notice("Everything is up to date", null)
+        tab == NEW -> notice("Nothing new", "Every app we have is already on this phone.")
+        else -> notice("No apps to show", null)
     }
 
     private fun rowFor(e: Entry): Row {
-            val sub = when {
-                e.hasUpdate -> "${e.installedVersion} → ${e.latestVersion}"
-                e.installed -> e.installedVersion?.ifEmpty { e.packageName } ?: e.packageName
-                else -> "Not installed · ${e.latestVersion}"
-            }
-            val badge = when {
-                e.state?.forced == true -> "Required"
-                e.hasUpdate -> "Update"
-                !e.installed -> "New"
-                else -> "Installed"
-            }
-            val base = Row(e.label, sub, e.icon, badge,
-                onHold = { ListDialog(this, e.label, actions.rows(e)).show() },
-                onClick = { open(e) })
+        val latest = e.releases?.latest
+        val size = latest?.let { actions.sizeLine(it) }?.let { " · $it" } ?: ""
+        val sub = when {
+            e.hasUpdate -> "${e.installedVersion} → ${e.latestVersion}$size"
+            e.installed -> e.installedVersion?.ifEmpty { e.packageName } ?: e.packageName
+            else -> "${e.latestVersion}$size"
+        }
+        val base = Row(e.label, sub, e.icon, actions.badge(e),
+            onHold = { ListDialog(this, e.label, actions.rows(e)).show() },
+            onClick = { startActivity(Intent(this, AppActivity::class.java).putExtra("pkg", e.packageName)) })
         val progress = progressByPackage[e.packageName] ?: return base
         return base.copy(subtitle = progress.line, progress = progress.value, badge = null)
     }
 
-    private fun open(e: Entry) {
-        startActivity(Intent(this, AppActivity::class.java).putExtra("pkg", e.packageName))
+    override fun onRowFocused(position: Int) {
+        val e = shown.getOrNull(position) ?: return
+        soft.set("Menu", "Details", actions.primary(e)?.label ?: "")
+    }
+
+    override fun onMain() {
+        val e = shown.getOrNull(focusedPosition()) ?: return super.onMain()
+        actions.primary(e)?.run?.invoke()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        untouched = false
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onLeftRight(event: KeyEvent): Boolean {
-        val next = TabKeys.next(event, currentFocus, tab, tabs.size) ?: return false
+        val next = TabKeys.next(event, currentFocus, tab, 3) ?: return false
         if (next != tab) {
             tab = next
-            drawHeader(null)
+            drawHeader()
             drawList(resetFocus = true)
         }
         return true
     }
 
     override fun onMenu() {
-        val rows = mutableListOf(
-            Row("Refresh", onClick = { reload(network = true) }),
-            Row("Install from file", onClick = { startActivity(Intent(this, FilePickerActivity::class.java)) }),
-            Row(if (showSystem) "Hide system apps" else "Show system apps", onClick = {
-                showSystem = !showSystem
-                reload(network = false)
-            }),
-            Row("About", onClick = { about() }),
-        )
+        val updates = inTab(UPDATES)
+        val rows = mutableListOf<Row>()
+        if (updates.size > 1 && !Parental.isOn(this)) rows += Row("Update all", "${updates.size} apps, one after another", onClick = {
+            tab = UPDATES
+            drawHeader()
+            drawList(resetFocus = true)
+            actions.installAll(updates)
+        })
+        rows += Row("Check for updates", onClick = { reload(network = true) })
+        rows += Row("Parental controls", if (Parental.isOn(this)) "On" else null,
+            onClick = { startActivity(Intent(this, ParentalActivity::class.java)) })
+        rows += Row("Install from file", if (Parental.isOn(this)) "Off: parental controls are on" else null,
+            onClick = { startActivity(Intent(this, FilePickerActivity::class.java)) })
+        rows += Row(if (showSystem) "Hide system apps" else "Show system apps", onClick = {
+            showSystem = !showSystem
+            reload(network = false)
+        })
+        rows += Row("About", onClick = { about() })
         ListDialog(this, "Menu", rows).show()
     }
 
     private fun about() {
-        val p = prefs
-        val last = p.getLong("lastCheck", 0)
-        val lines = listOf(
+        val last = prefs.getLong("lastCheck", 0)
+        val lines = mutableListOf(
             Row("Store ${BuildConfig.VERSION_NAME}", "Build ${BuildConfig.VERSION_CODE}"),
             Row("Releases", BuildConfig.RELEASES_REPO + if (BuildConfig.INDEX_PUBKEY.isNotEmpty()) " (signed index)" else ""),
             Row("Device owner", if (Policy(this).isDeviceOwner) "Yes" else "No"),
             Row("Last update check", if (last == 0L) "Not yet" else DateFormat.getDateTimeInstance().format(Date(last))),
-            Row("Last required updates", p.getString("lastForced", "")?.ifEmpty { "None" }),
+            Row("Last required updates", prefs.getString("lastForced", "")?.ifEmpty { "None" }),
         )
+        Catalog.releasesError?.let { lines += Row("Last problem", it) }
         ListDialog(this, "About", lines).show()
     }
 }

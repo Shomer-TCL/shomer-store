@@ -3,6 +3,7 @@ package com.shomer.store
 import android.os.Bundle
 import android.os.Environment
 import android.text.format.Formatter
+import com.shomer.store.core.Parental
 import com.shomer.store.core.Updater
 import com.shomer.store.core.Verifier
 import com.shomer.store.ui.Bg
@@ -30,7 +31,7 @@ class FilePickerActivity : ListScreen() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        footer.text = ""; footerHint.text = "OK: open / install · Back: up"
+        soft.set("Cancel", "", "")
         val download = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         val initial = if (download.isDirectory) download else Environment.getExternalStorageDirectory()
         val restored = if (savedInstanceState?.containsKey(STATE_FOLDER) == true) {
@@ -52,8 +53,27 @@ class FilePickerActivity : ListScreen() {
         return list
     }
 
+    override fun onMenu() = finish()
+
+    override fun onRowFocused(position: Int) {
+        val path = displayedPaths.getOrNull(position)
+        val apk = path != null && path.endsWith(".apk", true) && !File(path).isDirectory
+        soft.set("Cancel", if (adapter.rowAt(position)?.onClick == null) "" else "Select", when {
+            adapter.rowAt(position)?.onClick == null -> ""
+            apk -> "Install"
+            else -> "Open"
+        })
+    }
+
     private fun show(d: File?, focusedPath: String? = null) {
         dir = d
+        if (Parental.isOn(this)) {
+            header.text = "Install from file"
+            displayedPaths = emptyList()
+            dir = null
+            showRows(listOf(Row("Installing is off", Parental.INSTALLS_OFF, kind = Row.Kind.NOTICE)), 0)
+            return
+        }
         if (d == null) {
             header.text = "Storage"
             val available = roots()

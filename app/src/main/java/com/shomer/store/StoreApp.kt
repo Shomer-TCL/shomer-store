@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import com.shomer.store.core.Guard
 import com.shomer.store.core.UpdateJobService
+import com.shomer.store.core.parentalAsync
 
 class StoreApp : Application() {
     override fun onCreate() {
@@ -22,8 +23,10 @@ class StoreApp : Application() {
         registerReceiver(object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 intent.data?.schemeSpecificPart?.let { Guard.checkAsync(context, it) }
+                parentalAsync(context)
             }
         }, filter)
+        parentalAsync(this)
         Guard.sweepAsync(this)
         Guard.schedule(this)
         UpdateJobService.schedule(this, now = false)

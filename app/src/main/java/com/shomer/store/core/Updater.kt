@@ -53,22 +53,41 @@ object Updater {
     }
 
     /** Downloads, verifies and installs one release. Throws [Verifier.Rejected] or returns the outcome. */
-    fun installRelease(context: Context, release: Release, onProgress: ((Long) -> Unit)? = null): Installer.Outcome {
+    fun installRelease(
+        context: Context, release: Release, required: Boolean = false, onProgress: ((Long) -> Unit)? = null,
+    ): Installer.Outcome {
+        val mayRun = { required || !Parental.isOn(context) || isRequired(context, release) }
+        if (!mayRun()) throw Verifier.Rejected(Parental.INSTALLS_OFF)
         return withInstallAdmission(release.packageName) {
             withStagedApk(File(context.cacheDir, "dl")) { apk ->
                 val sha = Http.download(release.apkUrl, apk, onProgress)
                 val checked = Verifier.check(context, apk, release.packageName, release.sha256, sha)
-                Installer.install(context, apk, checked.packageName)
+                // Parental controls may have been switched on during the download.
+                if (!mayRun()) throw Verifier.Rejected(Parental.INSTALLS_OFF)
+                installThenBlock(context, apk, checked.packageName)
             }
         }
     }
 
+    /** The one update parental controls let through: the newest release of an app that has a required one waiting. */
+    fun isRequired(context: Context, release: Release): Boolean =
+        Catalog.releases.firstOrNull { it.packageName == release.packageName }
+            ?.let { it.latest.tag == release.tag && state(context, it).forced } == true
+
+    /** An update never lets a blocked app out. */
+    private fun installThenBlock(context: Context, apk: File, pkg: String): Installer.Outcome =
+        try { Installer.install(context, apk, pkg) } finally { runCatching { Parental.reconcile(context) } }
+
     fun installLocal(context: Context, file: File): Installer.Outcome {
+        if (Parental.isOn(context)) throw Verifier.Rejected(Parental.INSTALLS_OFF)
         // Copy first so the checked bytes are exactly the installed bytes.
         return withStagedApk(File(context.cacheDir, "local")) { apk ->
             file.inputStream().use { i -> apk.outputStream().use { o -> i.copyTo(o) } }
             val checked = Verifier.check(context, apk)
-            withInstallAdmission(checked.packageName) { Installer.install(context, apk, checked.packageName) }
+            withInstallAdmission(checked.packageName) {
+                if (Parental.isOn(context)) throw Verifier.Rejected(Parental.INSTALLS_OFF)
+                installThenBlock(context, apk, checked.packageName)
+            }
         }
     }
 
@@ -93,7 +112,7 @@ object Updater {
             if (!s.forced) continue
             if (shouldStop()) return summary.display()
             try {
-                val out = installRelease(context, apps.latest)
+                val out = installRelease(context, apps.latest, required = true)
                 Log.i(TAG, "forced ${apps.packageName} -> ${apps.latest.versionName}: ${out.message}")
                 if (out.ok) summary.installed("${apps.packageName} ${apps.latest.versionName}") else summary.failed()
             } catch (e: Exception) {

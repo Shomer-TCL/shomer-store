@@ -3,9 +3,11 @@ name: Shomer Store emulator E2E
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, 'store-*']
     paths:
       - '.github/workflows/android-e2e.yml'
+      - 'app/**'
+      - 'scripts/**'
 
 permissions:
   contents: read
@@ -13,7 +15,7 @@ permissions:
 jobs:
   android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,7 +37,14 @@ jobs:
             -storepass android -keypass android -alias androiddebugkey \
             -keyalg RSA -keysize 2048 -validity 7 -dname 'CN=Ephemeral Android CI'
       - name: Build a debug APK and run host checks
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug -PSTORE_API_BASE=http://10.0.2.2:8099
+      - name: Build the small test apps and fetch today's release list
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/testapps/build.sh testapps-out
+          curl -fsS -H "Authorization: Bearer $TOKEN" \
+            'https://api.github.com/repos/Shomer-TCL/releases/releases?per_page=100' > testapps-out/releases.json
       - name: Allow runner group to use KVM
         run: |
           sudo chown root:"$(id -gn)" /dev/kvm
@@ -53,6 +62,17 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: python3 scripts/android-e2e.py
+      - name: Parental controls with the Store as device owner on Android 11
+        if: ${{ !cancelled() }}
+        timeout-minutes: 45
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: default
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -wipe-data
+          script: python3 scripts/parental-e2e.py
       - name: Keep pictures and diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
