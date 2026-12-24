@@ -21,6 +21,7 @@ class ListDialog(context: Context, private val heading: String?, private val row
 
     private lateinit var list: RecyclerView
     private lateinit var adapter: RowAdapter
+    private lateinit var listKeys: ListKeys
     private val dismissPress = OkHoldTracker()
     private val mainPress = OkHoldTracker()
     private var actionAccepted = false
@@ -53,6 +54,7 @@ class ListDialog(context: Context, private val heading: String?, private val row
             clipToPadding = false
             clipChildren = false
         }
+        listKeys = ListKeys(list)
         root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(SoftBar(context).apply { set("Close", "OK", if (rows.any { it.onClick != null }) "Select" else "") },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, d(30f)).apply { topMargin = d(4f) })
@@ -76,15 +78,20 @@ class ListDialog(context: Context, private val heading: String?, private val row
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) { dismissPress.cancel(); mainPress.cancel() }
+        if (!hasFocus) { dismissPress.cancel(); mainPress.cancel(); listKeys.stop() }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        listKeys.stop()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (listKeys.onKey(currentFocus, event)) return true
         if (event.keyCode == KeyEvent.KEYCODE_SOFT_RIGHT) {
             // On release of our own press, like OK.
             return mainPress.onOkKey(event, onClick = ::selectFocused, onHold = null)
         }
-        if (ListKeys.step(list, currentFocus, event)) return true
         if (DpadKeys.isMenu(event.keyCode)) {
             return dismissPress.onOkKey(event, onClick = ::dismiss, onHold = null)
         }

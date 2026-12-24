@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import traceback
+import xml.etree.ElementTree as ET
 
 spec = importlib.util.spec_from_file_location("base", pathlib.Path(__file__).with_name("android-e2e.py"))
 base = importlib.util.module_from_spec(spec)
@@ -183,6 +184,7 @@ def fail(what):
     if len(failures) <= 25:
         try:
             base.shot(f"failed-{len(failures)}")
+            (OUT / f"failed-{len(failures)}.xml").write_text(ET.tostring(ui(), encoding="unicode"), encoding="utf-8")
         except Exception as e:
             print("no picture:", e, flush=True)
 
@@ -262,11 +264,23 @@ def visible(part):
 
 
 def badge(title):
+    """The small word at the end of the row with this name. The list itself can take the focus too and holds
+    every row, so a row is the one with a single name in it."""
     for node in ui().iter("node"):
         kids = list(node.iter("node"))
-        if node.get("focusable") == "true" and any(k.get("resource-id", "").endswith("/row_title") and text(k) == title for k in kids):
+        names = [text(k) for k in kids if k.get("resource-id", "").endswith("/row_title")]
+        if node.get("focusable") == "true" and names == [title]:
             return next((text(k) for k in kids if k.get("resource-id", "").endswith("/row_badge")), None)
     return None
+
+
+def tab(name):
+    for _ in range(4):
+        if any(n.get("selected") == "true" and re.fullmatch(name + r"( \d+)?", text(n)) for n in ui().iter("node")):
+            return
+        key("DPAD_RIGHT")
+        time.sleep(1.5)
+    raise RuntimeError(f"No tab {name}")
 
 
 def go(label):
@@ -371,7 +385,126 @@ def opens(pkg):
     return int(m.group(1)) if m and "Error" not in answer else 0
 
 
+def controls_on():
+    """The switch as the Store has saved it."""
+    saved = re.search(r'name="on" value="(true|false)"', shell(f"cat /data/data/{STORE}/shared_prefs/parental.xml"))
+    return bool(saved) and saved.group(1) == "true"
+
+
+def while_on(why):
+    """Anything 'blocked' or 'refused' means something only with the switch on."""
+    if not controls_on():
+        raise RuntimeError(f"{why}: the switch is OFF, so this would prove nothing")
+
+
+def while_off(why):
+    if controls_on():
+        raise RuntimeError(f"{why}: the switch is ON, so this would prove nothing")
+
+
+def update_off(name):
+    """The Store's own page of an app with an update, while the controls are on."""
+    while_on(f"{name}'s page")
+    store()
+    tab("Updates")
+    pick(name)
+    until(f"{name}'s page", lambda: field("screen_title") == name)
+    time.sleep(1)
+    need("Update is off" in titles() and field("soft_right") != "Update", f"on: {name}'s page has no Update and says why")
+
+
+def update_works(name, pkg, version_name):
+    """The same page's one key, while they are off."""
+    while_off(f"{name}'s update")
+    store()
+    until(f"{name}'s update", lambda: badge(name) == "Update", 60)
+    go(name)
+    need(field("soft_right") == "Update", "off: Update is there")
+    key("SOFT_RIGHT")
+    time.sleep(0.5)
+    shot("51-updating")
+    until(f"{name} {version_name}", lambda: version(pkg) == version_name, 60)
+    ok("off: the update installs from the Store")
+
+
+# ---- a held key --------------------------------------------------------------------------------------------
+
+KEYS = {"UP": (103, 19), "DOWN": (108, 20), "OK": (28, 66)}
+keypad = ""
+
+
+def hold(name, seconds, repeats):
+    """Holds a key down. With [repeats] through the keypad's own driver, so Android sends its repeats; without,
+    one bare down and, later, one up."""
+    global keypad
+    scan, code = KEYS[name]
+    if repeats:
+        if not keypad:
+            blocks = re.split(r"(?m)^add device \d+: ", shell("getevent -lp 2>/dev/null"))
+            keypad = next(b.split()[0] for b in blocks if "KEY_DOWN " in b and "KEY_ENTER " in b)
+        shell(f"sendevent {keypad} 1 {scan} 1; sendevent {keypad} 0 0 0; sleep {seconds}; "
+              f"sendevent {keypad} 1 {scan} 0; sendevent {keypad} 0 0 0", check=True)
+    else:
+        code, out = agent.ask(f"HOLD {code} {int(seconds * 1000)}".encode(), 60)
+        if code:
+            raise RuntimeError(f"HOLD: {out}")
+    time.sleep(0.3)
+
+
+def held_keys():
+    while_off("the long list")
+    store()
+    menu("Show system apps")
+    time.sleep(3)
+    tab("Installed")
+    hold("UP", 8, False)
+    order = titles()
+    names = [focused()]
+    need(names[0] == order[0], "held up: stops on the first row")
+    for _ in range(20):
+        key("DPAD_DOWN")
+        time.sleep(0.25)
+        names.append(focused())
+    print("rows:", names, flush=True)
+    need(names[:3] == order[:3], "a press is one row")
+    for repeats in (False, True):
+        how = "with Android's own repeats" if repeats else "without any repeats"
+        hold("UP", 5, repeats)
+        need(focused() == names[0], f"held up {how}: stops on the first row, in the same tab")
+        hold("DOWN", 0.1, repeats)
+        need(focused() == names[1], f"a short press {how} is one row")
+        hold("UP", 0.1, repeats)
+        hold("DOWN", 2, repeats)
+        if not repeats:
+            shot("08-held")
+        there = focused()
+        time.sleep(1.2)
+        need(focused() == there, f"let go {how}: stops at once")
+        rows = names.index(there) if there in names else None
+        need(rows is not None and 7 <= rows <= 14, f"held down for 2 seconds {how}: {rows} rows (12 by the clock)")
+    # Only a key that Android repeats opens a row's options, so the two ways above really are two.
+    hold("OK", 1, True)
+    need(field("soft_left") == "Close", "the keypad's own key is repeated by Android")
+    key("BACK")
+    time.sleep(1)
+    key("SOFT_LEFT")
+    until("the menu", lambda: field("soft_left") == "Close")
+    hold("DOWN", 3, True)
+    need(focused() == "About", "the menu: held down goes to the last row and stays")
+    hold("UP", 3, True)
+    need(focused() == titles()[0], "the menu: held up goes to the first row and stays")
+    key("BACK")
+    menu("Hide system apps")
+    time.sleep(2)
+    tab("New")
+    new = titles()
+    need(visible("New ") and len(new) > 3 and "Games" not in new, "the New tab has a list to go through")
+    hold("DOWN", 1.3, True)
+    need(focused() not in new[:3], "held down goes through the New tab too")
+
+
 def blocked(pkg, why):
+    while_on(why)
     until(f"{pkg} hidden", lambda: hidden(pkg), 30)
     need(not in_launcher(pkg), f"{why}: not among the launcher's apps")
     need(not notified(pkg), f"{why}: no notifications")
@@ -439,7 +572,8 @@ def restart():
     until("Android is up again", lambda: shell("getprop sys.boot_completed", wait=180).strip() == "1", 180)
     time.sleep(15)
     key("WAKEUP")
-    shell("wm dismiss-keyguard")
+    shell("wm size 240x320; wm density 160; wm dismiss-keyguard")
+    time.sleep(3)
 
 
 def link():
@@ -497,6 +631,9 @@ def main():
         shot("07-menu")
         key("BACK")
 
+    with part('a held key'):
+        held_keys()
+
     with part('the first password, typed twice'):
         open_controls()
         until("the new password", lambda: visible("New password"))
@@ -518,6 +655,10 @@ def main():
         choose("Maps", "Only in the car", "Car only")
         need(not hidden(GAMES) and not hidden(MAPS), "choices alone block nothing while the controls are off")
         shot("12-choices-off")
+        hold("DOWN", 1, True)
+        need(focused() != "Parental controls", "held down goes through this list too")
+        hold("UP", 4, True)
+        need(focused() == "Parental controls", "held up goes back to its first row")
         switch(True)
         shot("13-on")
 
@@ -538,19 +679,15 @@ def main():
             key("DPAD_RIGHT")
             time.sleep(1.5)
         need(not {"Games", "Maps"} & seen, "blocked apps are in no tab of the Store")
-        store()
-        while not visible("Updates"):
-            key("DPAD_LEFT")
-        pick("Radio")
-        until("Radio's page", lambda: field("screen_title") == "Radio")
-        time.sleep(1)
-        need("Update is off" in titles() and field("soft_right") != "Update", "Radio's page has no Update and says why")
+        update_off("Radio")
         shot("21-update-off")
         store()
         menu("Install from file")
         until("the reason", lambda: visible("Installing is off"))
         shot("22-file-off")
         adb("push", str(APPS / f"{RADIO}-2.0.apk"), "/data/local/tmp/radio.apk")
+        while_on("an install around the Store")
+        # The phone's standing install lock does this, whichever way the switch is.
         need("Success" not in shell("pm install -r /data/local/tmp/radio.apk") and version(RADIO) == "1.0", "an install around the Store is refused")
 
     with part('a required update goes through, and does not unblock'):
@@ -564,6 +701,7 @@ def main():
     with part('the car'):
         denied = shell("content call --uri content://com.shomer.store.parental --method list")
         need("Not allowed" in denied or "SecurityException" in denied, "nobody else may ask the Store about it")
+        while_on("the car and a blocked app")
         answer = car("car_open", GAMES)
         need("ok=false" in answer and "start=false" in answer, "the car cannot open a blocked app")
         answer = car("car_open", MAPS)
@@ -620,6 +758,7 @@ def main():
         ok("the new password works")
 
     with part('uninstalling'):
+        while_on("uninstalling")
         need("Success" not in shell(f"pm uninstall {RADIO}"), "an uninstall around the password is refused")
         store()
         while not any(t in titles() for t in ("Radio",)):
@@ -647,18 +786,11 @@ def main():
         switch(False)
         shot("50-off-again")
         need(badge("Games") == "Blocked" and badge("Maps") == "Car only", "off keeps the choices")
+        while_off("everything back")
         need(opens(GAMES) == 2, "off: the blocked app opens and has its data")
         need(opens(MAPS) >= 2, "off: the only-in-the-car app opens and has its data")
         need(in_launcher(GAMES) and in_launcher(MAPS), "off: both are back among the launcher's apps")
-        store()
-        until("Radio's update", lambda: badge("Radio") == "Update", 60)
-        go("Radio")
-        need(field("soft_right") == "Update", "off: Update is there")
-        key("SOFT_RIGHT")
-        time.sleep(0.5)
-        shot("51-updating")
-        until("Radio 2.0", lambda: version(RADIO) == "2.0", 60)
-        ok("off: the update installs")
+        update_works("Radio", RADIO, "2.0")
         open_controls(SECOND)
         switch(True)
         blocked(GAMES, "On again: Blocked")

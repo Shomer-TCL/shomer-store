@@ -4,6 +4,7 @@ instead of the cable: what this can't show is a real car."""
 import importlib.util
 import pathlib
 import re
+import struct
 import time
 
 spec = importlib.util.spec_from_file_location("p", pathlib.Path(__file__).with_name("parental-e2e.py"))
@@ -115,9 +116,52 @@ def alerts():
 # ---- Settings and Car --------------------------------------------------------------------------------------
 
 def settings(page):
-    shell(f"am force-stop {SETTINGS}")
-    shell(f"am start -W -n {SETTINGS}/.PageActivity --es com.shomer.settings.SCREEN {page}")
+    """Opens one page afresh: the Store keeps Android from stopping Settings, so an older page would come back."""
+    shell(f"am start -W -f 0x10008000 -n {SETTINGS}/.PageActivity --es com.shomer.settings.SCREEN {page}")
+    title = {"apps": "Apps", "car_apps": "Car apps"}[page]
+    until(f"Settings' {title} page", lambda: title in seen(SETTINGS)[:1], 30)
     time.sleep(3)
+
+
+RING = bytes((61, 139, 255))
+
+
+def ringed(nodes, raw):
+    """The text in the row with the blue ring. Settings draws its own ring and tells Android no focus, so the
+    picture says where it is."""
+    w, h = struct.unpack("<II", raw[:8])
+    start = len(raw) - w * h * 4
+    for n in nodes:
+        if n.get("package") != SETTINGS or not name(n):
+            continue
+        x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", n.get("bounds")))
+        y = (y1 + y2) // 2
+        if 0 <= y < h and any(raw[start + (y * w + x) * 4:][:3] == RING for x in range(max(0, min(x1, 12)))):
+            return name(n)
+    return None
+
+
+def picture():
+    adb("shell", "screencap", "/sdcard/ring.raw")
+    adb("pull", "/sdcard/ring.raw", str(p.OUT / "ring.raw"))
+    raw = (p.OUT / "ring.raw").read_bytes()
+    (p.OUT / "ring.raw").unlink()
+    return raw
+
+
+def settings_row(wanted):
+    """Down to the Settings row that starts with [wanted]."""
+    passed = []
+    for _ in range(40):
+        now = ringed(list(ui().iter("node")), picture())
+        if now and now.startswith(wanted):
+            return
+        if len(passed) > 2 and now == passed[-1] == passed[-2]:
+            break
+        passed.append(now)
+        key("DPAD_DOWN")
+        time.sleep(0.3)
+    raise RuntimeError(f"No Settings row {wanted}: went over {passed}; on screen {seen(SETTINGS)}")
 
 
 def settings_list(page):
@@ -146,11 +190,9 @@ def car_apps():
 def tick_in_settings(pkg):
     """Ticks an app on Settings' Car apps page with the D-pad."""
     offered = car_apps()
-    order = sorted(offered, key=lambda k: (not offered[k][1], offered[k][0].lower()))
     settings("car_apps")
-    until("Car apps", lambda: any("Shown on the car" in t for t in seen(SETTINGS)))
-    key(*["DPAD_DOWN"] * order.index(pkg))
-    time.sleep(1)
+    until("Car apps", lambda: any("shown on the car" in t.lower() for t in seen(SETTINGS)))
+    settings_row(offered[pkg][0])
     shot("car-apps-before")
     key("DPAD_CENTER")
     time.sleep(1.5)
@@ -210,6 +252,7 @@ def pull_car_pictures():
 # ---- the check --------------------------------------------------------------------------------------------
 
 def kept_off(why):
+    p.while_on(why)
     names = drawer()
     need("Radio" in names and not {"Maps", "Notes", "Games"} & names, f"{why}: the Launcher shows Radio and none of the blocked apps")
     listed = launcher_hidden()
@@ -264,6 +307,7 @@ def main():
         shot("launcher-on")
 
     with p.part('the car'):
+        p.while_on("the car")
         screen = CarScreen(MAPS)
         need(MAPS not in screen.shown and not screen.opened and p.hidden(MAPS), "not added in Settings: the car neither shows nor opens it")
         tick_in_settings(MAPS)
@@ -287,13 +331,14 @@ def main():
         pull_car_pictures()
 
     with p.part('uninstalling from Settings, as a way round'):
+        p.while_on("uninstalling")
         settings("apps")
-        walk(SETTINGS, "Radio")
+        settings_row("Radio")
         key("DPAD_CENTER")
         time.sleep(2)
         shot("settings-app")
         try:
-            walk(SETTINGS, "Uninstall")
+            settings_row("Uninstall")
         except RuntimeError:
             ok("on: Settings has no Uninstall on an app's page")
         else:
@@ -315,13 +360,14 @@ def main():
     with p.part('installs, an ordinary update, a required update'):
         p.publish(RADIO, "Radio", "2.0")
         p.publish(GAMES, "Games", "2.0", force=True)
-        adb("push", str(p.APPS / f"{RADIO}-2.0.apk"), "/data/local/tmp/radio.apk")
-        need("Success" not in shell("pm install -r /data/local/tmp/radio.apk"), "on: an install is refused")
+        p.while_on("installs and updates")
         shell(f"cmd jobscheduler run -f {STORE} 3001")
         until("the required update of a blocked app", lambda: p.version(GAMES) == "2.0", 90)
         time.sleep(3)
         p.blocked(GAMES, "after its required update")
         need(p.version(RADIO) == "1.0", "the ordinary update stayed out")
+        p.update_off("Radio")
+        shot("update-off")
         kept_off("After the required update")
 
     with p.part('the password'):
@@ -335,7 +381,10 @@ def main():
         p.enter(p.FIRST)
         p.enter(p.SECOND)
         p.enter(p.SECOND)
-        until("back in the list", lambda: p.badge("Parental controls") == "On")
+        until("back in the list", lambda: p.badge("Parental controls") in ("On", "Off"))
+        p.open_controls()
+        p.enter(p.FIRST)
+        need(p.visible("Wrong password."), "the old password is gone")
 
     with p.part('restart, off, on'):
         p.restart()
@@ -344,12 +393,15 @@ def main():
         kept_off("After Android started again")
         p.open_controls(p.SECOND)
         p.switch(False)
+        p.while_off("everything back")
         names = drawer()
         need({"Radio", "Maps", "Notes"} <= names, "off: the Launcher shows them again")
         shot("launcher-off")
         need("Games" not in names and "Games" in launcher_hidden(), "off: the one hidden by hand is back in Hidden apps, not in Apps")
         for pkg in (GAMES, NOTES, MAPS):
             need(p.opens(pkg) == 2, f"off: {pkg} opens and kept its data")
+        p.update_works("Radio", RADIO, "2.0")
+        need(p.opens(RADIO) >= 2, "off: the updated Radio opens and kept its data")
         need("Success" in shell(f"pm uninstall {NOTES}"), "off: an app on the blocked list can be removed")
         p.publish(NOTES, "Notes", "1.0")
         p.store()
@@ -364,6 +416,7 @@ def main():
         key("SOFT_RIGHT")
         until("Notes is back", lambda: p.version(NOTES) == "1.0", 60)
         p.open_controls(p.SECOND)
+        p.while_off("the choices kept")
         need(p.badge("Notes") == "Blocked", "removed and installed again: still on the blocked list")
         need(p.badge("Games") == "Blocked" and p.badge("Maps") == "Car only", "off: the choices and the password are kept")
         p.switch(True)

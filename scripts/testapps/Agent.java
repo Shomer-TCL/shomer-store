@@ -1,5 +1,10 @@
 package com.shomer.test;
 
+import android.os.SystemClock;
+import android.view.InputDevice;
+import android.view.InputEvent;
+import android.view.KeyEvent;
+
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.InputStream;
@@ -39,6 +44,10 @@ public class Agent {
                     out = new byte[0];
                 } else if (text.startsWith("PULL ")) {
                     out = Files.readAllBytes(new File(text.substring(5).trim()).toPath());
+                } else if (text.startsWith("HOLD ")) {
+                    String[] w = text.trim().split(" ");
+                    hold(Integer.parseInt(w[1]), Long.parseLong(w[2]));
+                    out = new byte[0];
                 } else {
                     File cmd = new File(DIR, "agent.cmd"), to = new File(DIR, "agent.out");
                     Files.write(cmd.toPath(), body);
@@ -58,6 +67,17 @@ public class Agent {
             }
             answer(id, rc, out);
         }
+    }
+
+    /** One bare key down and, later, its up: Android does not repeat keys that are sent in this way. */
+    private static void hold(int code, long ms) throws Exception {
+        Class<?> c = Class.forName("android.hardware.input.InputManager");
+        Object manager = c.getMethod("getInstance").invoke(null);
+        java.lang.reflect.Method send = c.getMethod("injectInputEvent", InputEvent.class, int.class);
+        long down = SystemClock.uptimeMillis();
+        send.invoke(manager, new KeyEvent(down, down, KeyEvent.ACTION_DOWN, code, 0, 0, -1, 0, 0, InputDevice.SOURCE_KEYBOARD), 2);
+        Thread.sleep(ms);
+        send.invoke(manager, new KeyEvent(down, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, code, 0, 0, -1, 0, 0, InputDevice.SOURCE_KEYBOARD), 2);
     }
 
     private static void answer(String id, int rc, byte[] out) throws Exception {

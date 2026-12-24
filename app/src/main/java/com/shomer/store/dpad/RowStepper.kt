@@ -23,9 +23,8 @@ object RowStepper {
         if (existing != null && isFullyVisible(rv, existing)) {
             return focusTarget(existing, targetId)
         }
-        // Keep one row of context above the target where possible.
-        val offset = if (position > 0) rowGap(rv) else 0
-        lm.scrollToPositionWithOffset(position, offset)
+        // Just far enough to show it, so the list moves row by row and does not jump a page.
+        lm.scrollToPosition(position)
         rv.post {
             val row = lm.findViewByPosition(position) ?: return@post
             focusTarget(row, targetId)
@@ -40,7 +39,4 @@ object RowStepper {
 
     private fun isFullyVisible(rv: RecyclerView, row: View): Boolean =
         row.top >= rv.paddingTop && row.bottom <= rv.height - rv.paddingBottom
-
-    private fun rowGap(rv: RecyclerView): Int =
-        (rv.resources.displayMetrics.density * 8).toInt()
 }

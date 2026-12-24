@@ -21,7 +21,7 @@ import com.shomer.store.dpad.MenuKeyPress
 /**
  * Base screen: a title (or a page's own [top]), optional tabs, a status line, one list of cards and the
  * soft-key bar. Left soft key / Menu opens [onMenu]; the right soft key does the main action ([onMain]);
- * Up/Down move one card; Left/Right go to [onLeftRight]; Back goes back. While [keysBlocked] every key but
+ * Up/Down move one card, and go on while held; Left/Right go to [onLeftRight]; Back goes back. While [keysBlocked] every key but
  * Back is swallowed (an install in progress shows on its card instead of in a dialog).
  */
 abstract class ListScreen : Activity() {
@@ -36,6 +36,7 @@ abstract class ListScreen : Activity() {
     protected lateinit var adapter: RowAdapter
     private val menuPress = MenuKeyPress()
     private val mainPress = MenuKeyPress()
+    private lateinit var listKeys: ListKeys
     var keysBlocked = false
         set(value) {
             field = value
@@ -45,6 +46,12 @@ abstract class ListScreen : Activity() {
     private fun cancelPresses() {
         menuPress.cancel()
         mainPress.cancel()
+        if (::listKeys.isInitialized) listKeys.stop()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        cancelPresses()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -93,6 +100,7 @@ abstract class ListScreen : Activity() {
             setHasFixedSize(true)
             setPadding(0, d(4f), 0, d(4f))
         }
+        listKeys = ListKeys(list)
         soft = SoftBar(this)
         root.addView(header)
         root.addView(top)
@@ -168,9 +176,10 @@ abstract class ListScreen : Activity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         // Back may leave an inline installation running; keep all other actions blocked here.
         if (keysBlocked && event.keyCode != KeyEvent.KEYCODE_BACK) return true
+        // First, so that any other key ends a held Up or Down.
+        if (listKeys.onKey(currentFocus, event)) return true
         if (event.keyCode == KeyEvent.KEYCODE_SOFT_RIGHT) return softKey(mainPress, event, ::onMain)
         if (DpadKeys.isMenu(event.keyCode)) return softKey(menuPress, event, ::onMenu)
-        if (ListKeys.step(list, currentFocus, event)) return true
         if ((event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) &&
             onLeftRight(event)
         ) return true
