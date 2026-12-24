@@ -18,6 +18,17 @@ class OrdinaryParentalTest {
         assertFalse(hash("1234", ByteArray(16)).contentEquals(hash("1235", ByteArray(16))))
         assertFalse(hash("1234", ByteArray(16)).contentEquals(hash("1234", ByteArray(16) { 1 })))
     }
+    @Test fun holdNeedsOwnedPressAndIsRateLimited() {
+        val hold = com.shomer.store.dpad.OrdinaryHoldScroll()
+        assertTrue(hold.step(20, 2, 100, 100, 0))
+        assertFalse(hold.step(20, 2, 100, 399, 1))
+        assertTrue(hold.step(20, 2, 100, 500, 2))
+        assertFalse(hold.step(20, 2, 100, 600, 3))
+        assertTrue(hold.step(20, 2, 100, 650, 4))
+        assertFalse(hold.step(20, 3, 100, 800, 5))
+        hold.cancel()
+        assertFalse(hold.step(20, 2, 100, 900, 6))
+    }
     @Test fun essentialAndMalformedPackagesCannotBeBlocked() {
         for (pkg in listOf("com.shomer.store", "com.shomer.launcher", "com.shomer.settings",
             "com.shomer.phone", "com.shomer.messages", "", "bad space", "bad", "1.test"))

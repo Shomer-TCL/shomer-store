@@ -70,22 +70,39 @@ class ParentalLock private constructor(private val context: Context) {
 
     /** Slow on purpose: never on the main thread. False when Android could not save it. */
     fun set(password: String, letters: Boolean, expectedGeneration: String?): Boolean = synchronized(Companion) {
-        if (generation != expectedGeneration || password.length !in MIN_LENGTH..MAX_LENGTH) return false
+        if (generation != expectedGeneration || password.length !in MIN_LENGTH..MAX_LENGTH) return@synchronized false
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val (algorithm, hash) = try {
             HMAC256 to hash(password.toCharArray(), salt, ROUNDS, HMAC256)
         } catch (_: NoSuchAlgorithmException) {  // before Android 8
             HMAC1 to hash(password.toCharArray(), salt, ROUNDS, HMAC1)
         }
-        sp.edit().clear()
+        val prefs = sp
+        val previous = prefs.all
+        val saved = prefs.edit().clear()
             .putString("algorithm", algorithm).putInt("rounds", ROUNDS)
             .putString("salt", hex(salt)).putString("hash", hex(hash))
             .putBoolean("letters", letters)
             .commit()
+        if (!saved) restore(prefs, previous)
+        saved
+    }
+
+    private fun restore(prefs: SharedPreferences, previous: Map<String, *>) {
+        val edit = prefs.edit().clear()
+        previous.forEach { (key, value) -> when (value) {
+            is String -> edit.putString(key, value)
+            is Int -> edit.putInt(key, value)
+            is Long -> edit.putLong(key, value)
+            is Boolean -> edit.putBoolean(key, value)
+        } }
+        edit.commit()
     }
 
     /** Slow on purpose: never on the main thread. */
-    fun check(password: String): Answer = synchronized(Companion) { checkOnce(password) }
+    fun check(password: String, expectedGeneration: String?): Answer = synchronized(Companion) {
+        if (generation != expectedGeneration) Answer.NOT_SAVED else checkOnce(password)
+    }
 
     private fun checkOnce(password: String): Answer {
         if (waitLeft() > 0) return Answer.WAIT
@@ -98,19 +115,23 @@ class ParentalLock private constructor(private val context: Context) {
         val tried = hash(password.toCharArray(), bytes(saved.getString("salt", "").orEmpty()),
             saved.getInt("rounds", ROUNDS), saved.getString("algorithm", HMAC256) ?: HMAC256)
         if (!MessageDigest.isEqual(tried, bytes(hash))) return Answer.WRONG
-        return if (saved.edit().remove("fails").remove("wait").remove("wait_from").remove("boot").commit()) Answer.RIGHT else Answer.NOT_SAVED
+        val counted = saved.all
+        return if (saved.edit().remove("fails").remove("wait").remove("wait_from").remove("boot").commit()) Answer.RIGHT else {
+            restore(saved, counted)
+            Answer.NOT_SAVED
+        }
     }
 
     /** Milliseconds until the next try is allowed; 0 = now. */
     fun waitLeft(): Long = synchronized(Companion) {
         val saved = sp
         val wait = saved.getLong("wait", 0)
-        if (wait <= 0) return 0
+        if (wait <= 0) return@synchronized 0L
         val now = SystemClock.elapsedRealtime()
         val from = saved.getLong("wait_from", 0)
         val sameBoot = saved.getInt("boot", -1) == boot() && now >= from
         if (!sameBoot) saved.edit().putLong("wait_from", now).putInt("boot", boot()).commit()
-        return waitLeft(wait, from, sameBoot, now)
+        waitLeft(wait, from, sameBoot, now)
     }
 
     private fun boot(): Int = runCatching {

@@ -36,15 +36,17 @@ abstract class ListScreen : Activity() {
     protected lateinit var list: RecyclerView
     protected lateinit var adapter: RowAdapter
     private val menuPress = MenuKeyPress()
+    protected open val continuousScroll = false
+    private val holdScroll = com.shomer.store.dpad.OrdinaryHoldScroll()
     var keysBlocked = false
         set(value) {
             field = value
-            if (value) menuPress.cancel()
+            if (value) { menuPress.cancel(); holdScroll.cancel() }
         }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) menuPress.cancel()
+        if (!hasFocus) { menuPress.cancel(); holdScroll.cancel() }
     }
 
     private fun d(v: Float) = Ui.dp(this, v)
@@ -173,7 +175,8 @@ abstract class ListScreen : Activity() {
         }
         // Back may leave an inline installation running; keep all other actions blocked here.
         if (keysBlocked && event.keyCode != KeyEvent.KEYCODE_BACK) return true
-        if (ListKeys.step(list, currentFocus, event)) return true
+        if (event.keyCode != KeyEvent.KEYCODE_DPAD_UP && event.keyCode != KeyEvent.KEYCODE_DPAD_DOWN) holdScroll.cancel()
+        if (ListKeys.step(list, currentFocus, event, if (continuousScroll) holdScroll else null)) return true
         if (DpadKeys.isMenu(event.keyCode)) {
             // Open on key-up only after our own key-down, so a key that closed a dialog doesn't reopen it.
             when (event.action) {

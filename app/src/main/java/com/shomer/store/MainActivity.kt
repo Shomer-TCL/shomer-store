@@ -25,6 +25,7 @@ class MainActivity : ListScreen() {
         const val STATE_FOCUSED_PACKAGE = "store.focusedPackage"
     }
 
+    override val continuousScroll = true
     private val tabs = listOf("All", "Updates", "Installed", "New")
     private var tab = 0
     private var entries: List<Entry> = emptyList()

@@ -11,7 +11,7 @@ import androidx.recyclerview.widget.RecyclerView
 object ListKeys {
 
     /** Returns true when the key was a list step and has been handled. */
-    fun step(rv: RecyclerView, focused: View?, event: KeyEvent): Boolean {
+    fun step(rv: RecyclerView, focused: View?, event: KeyEvent, hold: OrdinaryHoldScroll? = null): Boolean {
         val delta = when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_UP -> -1
             KeyEvent.KEYCODE_DPAD_DOWN -> 1
@@ -20,9 +20,12 @@ object ListKeys {
         if (DpadKeys.isTextField(focused)) return false
         val count = rv.adapter?.itemCount ?: 0
         if (count == 0) return false
-        if (event.action == KeyEvent.ACTION_UP) return true
+        if (event.action == KeyEvent.ACTION_UP) { hold?.cancel(); return true }
         if (event.action != KeyEvent.ACTION_DOWN) return false
-        if (event.repeatCount != 0) return true
+        if (event.isCanceled) { hold?.cancel(); return true }
+        if (hold != null) {
+            if (!hold.step(event.keyCode, event.deviceId, event.downTime, event.eventTime, event.repeatCount)) return true
+        } else if (event.repeatCount != 0) return true
 
         val row = focused?.let { rv.findContainingItemView(it) }
         val current = if (row != null) rv.getChildAdapterPosition(row) else RecyclerView.NO_POSITION

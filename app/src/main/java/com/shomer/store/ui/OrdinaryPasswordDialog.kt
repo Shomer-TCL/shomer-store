@@ -28,6 +28,7 @@ class OrdinaryPasswordDialog(private val activity: Activity, private val change:
     private var first = ""
     private var busy = false
     private val press = OkHoldTracker()
+    private val cancelPress = OkHoldTracker()
     private lateinit var heading: TextView
     private lateinit var field: EditText
     private lateinit var note: TextView
@@ -83,7 +84,7 @@ class OrdinaryPasswordDialog(private val activity: Activity, private val change:
                 if (entered.isEmpty()) return
                 pending(true)
                 Bg.run(activity, {
-                    if (lock.generation != generation) ParentalLock.Answer.NOT_SAVED else lock.check(entered)
+                    lock.check(entered, generation)
                 }) { result ->
                     if (!isShowing) return@run
                     pending(false)
@@ -113,13 +114,13 @@ class OrdinaryPasswordDialog(private val activity: Activity, private val change:
     }
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) press.cancel()
+        if (!hasFocus) { press.cancel(); cancelPress.cancel() }
     }
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (busy) return true
         if (DpadKeys.isOk(event.keyCode) || event.keyCode == KeyEvent.KEYCODE_SOFT_RIGHT)
             return press.onOkKey(event, onClick = ::submit, onHold = null)
-        if (DpadKeys.isMenu(event.keyCode)) return press.onOkKey(event, onClick = ::cancel, onHold = null)
+        if (DpadKeys.isMenu(event.keyCode)) return cancelPress.onOkKey(event, onClick = ::cancel, onHold = null)
         return super.dispatchKeyEvent(event)
     }
 }
