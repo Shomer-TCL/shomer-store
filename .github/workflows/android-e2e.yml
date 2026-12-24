@@ -38,7 +38,7 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 7 -dname 'CN=Ephemeral Android CI'
       - name: Build a debug APK and run host checks
         id: build
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug -PSTORE_API_BASE=http://10.0.2.2:8099
+        run: bash .github/scripts/gradle-retry.sh --no-daemon :app:testDebugUnitTest :app:assembleDebug -PSTORE_API_BASE=http://10.0.2.2:8099
       - name: Build the small test apps and fetch today's release list
         env:
           TOKEN: ${{ github.token }}

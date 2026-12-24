@@ -53,22 +53,23 @@ jobs:
         env:
           TOKEN: ${{ github.token }}
         run: |
-          ./gradlew --no-daemon :app:assembleDebug -PSTORE_API_BASE=http://10.0.2.2:8099
+          bash .github/scripts/gradle-retry.sh --no-daemon :app:assembleDebug -PSTORE_API_BASE=http://10.0.2.2:8099
           bash scripts/testapps/build.sh testapps-out
           curl -fsS -H "Authorization: Bearer $TOKEN" \
             'https://api.github.com/repos/Shomer-TCL/releases/releases?per_page=100' > testapps-out/releases.json
       - name: Build the Launcher, Settings and Car
         run: |
           mkdir -p phone-apks others smoke-out
+          retry="$PWD/.github/scripts/gradle-retry.sh"
           for r in shomer-launcher shomer-settings AARE; do
             git clone -q --depth 1 -b "$OTHERS" "https://github.com/Shomer-TCL/$r" "others/$r"
           done
           curl --fail --location --retry 3 --output "$RUNNER_TEMP/gradle-8.7-bin.zip" https://services.gradle.org/distributions/gradle-8.7-bin.zip
           echo "544c35d6bd849ae8a5ed0bcea39ba677dc40f49df7d1835561582da2009b961d  $RUNNER_TEMP/gradle-8.7-bin.zip" | sha256sum --check
           unzip -q "$RUNNER_TEMP/gradle-8.7-bin.zip" -d "$RUNNER_TEMP"
-          (cd others/shomer-launcher && "$RUNNER_TEMP/gradle-8.7/bin/gradle" --no-daemon :app:assembleDebug)
-          (cd others/shomer-settings && ./gradlew --no-daemon :app:assembleDebug)
-          (cd others/AARE && JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest)
+          (cd others/shomer-launcher && GRADLEW="$RUNNER_TEMP/gradle-8.7/bin/gradle" bash "$retry" --no-daemon :app:assembleDebug)
+          (cd others/shomer-settings && bash "$retry" --no-daemon :app:assembleDebug)
+          (cd others/AARE && JAVA_HOME="$JAVA_HOME_21_X64" bash "$retry" --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest)
           cp others/shomer-launcher/app/build/outputs/apk/debug/*.apk phone-apks/launcher.apk
           cp others/shomer-settings/app/build/outputs/apk/debug/*.apk phone-apks/settings.apk
           cp others/AARE/app/build/outputs/apk/debug/*.apk phone-apks/aare.apk
