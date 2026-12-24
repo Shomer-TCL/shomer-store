@@ -37,6 +37,7 @@ jobs:
             -storepass android -keypass android -alias androiddebugkey \
             -keyalg RSA -keysize 2048 -validity 7 -dname 'CN=Ephemeral Android CI'
       - name: Build a debug APK and run host checks
+        id: build
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug -PSTORE_API_BASE=http://10.0.2.2:8099
       - name: Build the small test apps and fetch today's release list
         env:
@@ -63,7 +64,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: python3 scripts/android-e2e.py
       - name: Parental controls with the Store as device owner on Android 11
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 45
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:

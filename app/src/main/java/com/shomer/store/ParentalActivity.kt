@@ -61,10 +61,12 @@ class ParentalActivity : ListScreen() {
             Triple(apps, gone, fixed)
         }) { res ->
             if (!open) return@run
-            val (apps, gone, fixed) = res.getOrNull() ?: run {
+            val found = res.getOrNull()
+            if (found == null) {
                 showRows(listOf(Row("Could not list the apps", "Something went wrong on the phone.", kind = Row.Kind.NOTICE, onClick = ::load)), 0)
                 return@run
             }
+            val (apps, gone, fixed) = found
             pages = apps + gone
             always = fixed.joinToString(", ")
             draw()
