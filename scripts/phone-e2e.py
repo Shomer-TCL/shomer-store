@@ -35,6 +35,12 @@ def home():
     time.sleep(1)
 
 
+def phone_in_front():
+    """An app just opened on the car's display has the keys and is what the screen reader reads: back to the phone's own screen."""
+    shell("am start --display 0 -a android.intent.action.MAIN -c android.intent.category.HOME -f 0x10000000")
+    time.sleep(1)
+
+
 def drawer(find=None):
     """Every name in the Apps pages. With [find], stops with that app focused."""
     home()
@@ -101,11 +107,12 @@ def alerts():
     home()
     key("SOFT_LEFT")
     time.sleep(2)
-    found, before = set(), None
-    for _ in range(25):
+    found, before, same = set(), None, 0
+    for _ in range(40):
         now = seen(LAUNCHER)
         found.update(now)
-        if now == before:
+        same = same + 1 if now == before else 0   # the ring may move a few times before the list does
+        if same == 6:
             break
         before = now
         key("DPAD_DOWN")
@@ -166,11 +173,12 @@ def settings_row(wanted):
 
 def settings_list(page):
     settings(page)
-    found, before = [], None
+    found, before, same = [], None, 0
     for _ in range(60):
         now = seen(SETTINGS)
         found += [t for t in now if t not in found]
-        if now == before:
+        same = same + 1 if now == before else 0   # the ring may move a few times before the list does
+        if same == 4:
             break
         before = now
         key(*["DPAD_DOWN"] * 3)
@@ -249,6 +257,30 @@ def pull_car_pictures():
             adb("pull", f"/data/data/{CAR}/files/{f}", str(p.OUT / f"phone-{f}"), check=False)
 
 
+# ---- one copy of each app ----------------------------------------------------------------------------------
+
+def copies(activity):
+    return len(re.findall(r"Hist #\d+: ActivityRecord\{\S+ u\d+ " + re.escape(activity) + r"[ }]", shell("dumpsys activity activities")))
+
+
+def one_copy():
+    opened = "-a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n"
+    p.store()
+    for pkg in (RADIO, RADIO, NOTES):
+        shell(f"am start -W -a com.shomer.store.action.APP --es pkg {pkg}")
+        time.sleep(1.5)
+    need(p.field("screen_title") == "Notes", "the Store's page of an app, asked for another app, shows that one")
+    need(copies(STORE + "/.AppActivity") == 1, "asked for three times, there is one page")
+    shell(f"am start -W {opened} {STORE}/.MainActivity")
+    p.store()
+    need(copies(STORE + "/.MainActivity") == 1, "the Store is open once")
+    home()
+    shell(f"am start -W {opened} {LAUNCHER}/.HomeActivity")
+    time.sleep(3)
+    need(copies(LAUNCHER + "/.HomeActivity") == 1, "the Launcher, opened like an app, is still open once")
+    need({"Alerts", "Apps"} <= set(seen(LAUNCHER)), "and Home shows")
+
+
 # ---- the check --------------------------------------------------------------------------------------------
 
 def kept_off(why):
@@ -294,6 +326,9 @@ def main():
         offered = car_apps()
         need({GAMES, RADIO, MAPS, NOTES} <= set(offered) and not any(v[2] for v in offered.values()), "before: Car can offer all four")
 
+    with p.part('one copy of each app'):
+        one_copy()
+
     with p.part('the block'):
         p.first_password()
         p.choose("Games", "Blocked", "Blocked")
@@ -316,6 +351,8 @@ def main():
         need(not screen.opened and p.hidden(GAMES), "the car won't open a blocked app")
         screen = CarScreen(MAPS)
         need(screen.opened and screen.on_display(MAPS), "the car opens the only-in-the-car app on its own display")
+        need(copies(CAR + "/net.prototux.aare.launcher.CarLauncherActivity") <= 1, "Car's own screen is open at most once")
+        phone_in_front()
         names = drawer()
         shot("launcher-while-in-car")
         need("Radio" in names and "Maps" not in names, "while the car shows it, the Launcher still doesn't")
@@ -390,6 +427,7 @@ def main():
         p.restart()
         for pkg in (GAMES, NOTES, MAPS):
             p.blocked(pkg, f"{pkg} after Android started again")
+        need(p.opens(RADIO) >= 2, "Radio opens after Android started again")  # and tells its notification again
         kept_off("After Android started again")
         p.open_controls(p.SECOND)
         p.switch(False)
@@ -398,27 +436,25 @@ def main():
         need({"Radio", "Maps", "Notes"} <= names, "off: the Launcher shows them again")
         shot("launcher-off")
         need("Games" not in names and "Games" in launcher_hidden(), "off: the one hidden by hand is back in Hidden apps, not in Apps")
-        for pkg in (GAMES, NOTES, MAPS):
-            need(p.opens(pkg) == 2, f"off: {pkg} opens and kept its data")
+        need({"Radio", "Maps", "Notes", "Games"} <= set(settings_list("apps")), "off: Settings' Apps lists them again")
+        for pkg, times in ((GAMES, 2), (NOTES, 2), (MAPS, 3)):   # the car opened Maps too
+            need(p.opens(pkg) >= times, f"off: {pkg} opens and kept its data")
         p.update_works("Radio", RADIO, "2.0")
         need(p.opens(RADIO) >= 2, "off: the updated Radio opens and kept its data")
         need("Success" in shell(f"pm uninstall {NOTES}"), "off: an app on the blocked list can be removed")
         p.publish(NOTES, "Notes", "1.0")
         p.store()
-        for _ in range(12):
-            if "Notes" in p.titles():
-                break
-            key("DPAD_RIGHT")
-            time.sleep(2)
-        need(p.badge("Notes") == "New", "the removed app is in the Store's New tab")
+        p.menu("Check for updates")
+        time.sleep(6)
+        p.tab("New")
+        need(p.state("Notes") == "New", "the removed app is in the Store's New tab")
         shot("store-new")
-        p.go("Notes")
         key("SOFT_RIGHT")
         until("Notes is back", lambda: p.version(NOTES) == "1.0", 60)
         p.open_controls(p.SECOND)
         p.while_off("the choices kept")
-        need(p.badge("Notes") == "Blocked", "removed and installed again: still on the blocked list")
-        need(p.badge("Games") == "Blocked" and p.badge("Maps") == "Car only", "off: the choices and the password are kept")
+        need(p.state("Notes") == "Blocked", "removed and installed again: still on the blocked list")
+        need(p.state("Games") == "Blocked" and p.state("Maps") == "Car only", "off: the choices and the password are kept")
         p.switch(True)
         for pkg in (GAMES, NOTES, MAPS):
             p.blocked(pkg, f"{pkg}, on again")

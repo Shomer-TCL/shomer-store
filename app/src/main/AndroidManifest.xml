@@ -48,7 +48,7 @@
             </intent-filter>
         </activity>
         <!-- Settings opens an app's page here (extra "pkg"); the page itself only shows and asks. -->
-        <activity android:name=".AppActivity" android:exported="true">
+        <activity android:name=".AppActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="com.shomer.store.action.APP" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -57,9 +57,10 @@
         <activity
             android:name=".ParentalActivity"
             android:exported="false"
+            android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".PermissionsActivity" android:exported="false" />
-        <activity android:name=".FilePickerActivity" android:exported="false" />
+        <activity android:name=".PermissionsActivity" android:exported="false" android:launchMode="singleTop" />
+        <activity android:name=".FilePickerActivity" android:exported="false" android:launchMode="singleTop" />
 
         <receiver
             android:name=".core.AdminReceiver"

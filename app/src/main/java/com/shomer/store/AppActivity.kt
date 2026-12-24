@@ -46,10 +46,22 @@ class AppActivity : ListScreen() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pkg = intent.getStringExtra("pkg") ?: run { finish(); return }
-        actions = AppActions(this, onProgress = { _, p, text -> showProgress(p, text) }) { load() }
+        actions = AppActions(this, onProgress = { of, p, text -> if (of == pkg) showProgress(p, text) }) { load() }
         buildTop()
         soft.set("", "", "")
         showRows(listOf(Row("One moment…", kind = Row.Kind.NOTICE)), 0)
+    }
+
+    /** Asked for again while it is in front (Settings, or a second press): the same page, not one more on top. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val asked = intent.getStringExtra("pkg") ?: return
+        if (!::pkg.isInitialized || asked == pkg) return
+        setIntent(intent)
+        pkg = asked
+        showProgress(null, null)
+        icon.setImageDrawable(null)
+        nothing(Row("One moment…", kind = Row.Kind.NOTICE))  // onResume, which follows, loads it
     }
 
     private fun buildTop() {

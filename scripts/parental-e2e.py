@@ -274,6 +274,33 @@ def badge(title):
     return None
 
 
+def state(title):
+    """The badge of a row that may be further down the list: the ring goes there first."""
+    go(title)
+    return badge(title)
+
+
+def lock():
+    """What the Store has written down about wrong tries: how many, and the wait in seconds. While the wait is
+    counted down on the screen nothing can read that screen (the reader needs a second without a change)."""
+    saved = shell(f"cat /data/data/{STORE}/shared_prefs/parental_lock.xml")
+    if "hash" not in saved:
+        raise RuntimeError("No saved password found")
+    fails, wait = (re.search(rf'name="{k}" value="(\d+)"', saved) for k in ("fails", "wait"))
+    return int(fails.group(1)) if fails else 0, int(wait.group(1)) // 1000 if wait else 0
+
+
+def type_blind(password):
+    """The password typed without looking at the screen first (see lock)."""
+    adb("shell", "input", "text", password)
+    key("SOFT_RIGHT")
+    time.sleep(2.5)
+
+
+def wait_over(seconds):
+    until("the wait is over", lambda: visible("Parental controls password") and not visible("Too many wrong tries"), seconds)
+
+
 def tab(name):
     for _ in range(4):
         if any(n.get("selected") == "true" and re.fullmatch(name + r"( \d+)?", text(n)) for n in ui().iter("node")):
@@ -726,15 +753,31 @@ def main():
         shot("31-wrong")
         for _ in range(4):
             enter(WRONG)
-        need(visible("Too many wrong tries"), "five wrong tries make you wait")
+        started = time.monotonic()
+        need(lock() == (5, 30), "five wrong tries make you wait 30 seconds")
         shot("32-wait")
-        enter(FIRST)
-        need(visible("Too many wrong tries"), "even the right one has to wait")
-        until("the wait is over", lambda: not visible("Too many wrong tries"), 60)
+        type_blind(FIRST)
+        answer, took = lock(), time.monotonic() - started
+        shot("33-right-one-waits")
+        need(answer == (5, 30) and took < 24, f"even the right one has to wait (typed within {took:.0f} s)")
+        wait_over(90)
+        key(*["DEL"] * 12)
+        enter(WRONG)
+        started = time.monotonic()
+        need(lock() == (6, 60), "one more wrong try: a minute")
+        key("HOME")
+        store()
+        menu("Parental controls")
+        time.sleep(2)
+        shot("34-wait-after-leaving")
+        type_blind(FIRST)
+        answer, took = lock(), time.monotonic() - started
+        need(answer == (6, 60) and took < 54, f"leaving the Store does not end the wait (typed within {took:.0f} s)")
+        wait_over(120)
         key(*["DEL"] * 12)
         enter(FIRST)
         until("the list", lambda: badge("Parental controls") == "On")
-        ok("the right password opens it")
+        need(lock() == (0, 0), "the right password opens it, and the count starts again")
         key("HOME")
         launch(STORE + "/.MainActivity")
         time.sleep(2)
@@ -782,10 +825,10 @@ def main():
 
     with part('off, and on again'):
         open_controls(SECOND)
-        need(badge("Games") == "Blocked" and badge("Maps") == "Car only", "the choices are still there")
+        need(state("Games") == "Blocked" and state("Maps") == "Car only", "the choices are still there")
         switch(False)
         shot("50-off-again")
-        need(badge("Games") == "Blocked" and badge("Maps") == "Car only", "off keeps the choices")
+        need(state("Games") == "Blocked" and state("Maps") == "Car only", "off keeps the choices")
         while_off("everything back")
         need(opens(GAMES) == 2, "off: the blocked app opens and has its data")
         need(opens(MAPS) >= 2, "off: the only-in-the-car app opens and has its data")
