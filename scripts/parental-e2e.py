@@ -4,10 +4,8 @@ import functools
 import http.server
 import importlib.util
 import json
-import os
 import pathlib
 import re
-import socket
 import subprocess
 import threading
 import time
@@ -23,12 +21,6 @@ STORE = "com.shomer.store"
 GAMES, RADIO, MAPS, CAR = "com.shomer.test.games", "com.shomer.test.radio", "com.shomer.test.maps", "com.shomer.aare"
 FIRST, SECOND, WRONG = "482915", "730264", "111222"
 PORT = 8099
-KEEP = """echo $$ > /acct/cgroup.procs
-while true; do
-  [ "$(getprop init.svc.adbd)" = running ] || { echo "$(date +%T) adbd $(getprop init.svc.adbd): starting it"; setprop ctl.start adbd; }
-  sleep 1
-done
-"""
 
 
 def host(*cmd):
@@ -38,110 +30,150 @@ def host(*cmd):
         return "no answer in 20 s"
 
 
-# When the Store becomes the phone's owner it has Android stop adbd (ctl.stop, seen in the emulator's own log). The
-# emulator's adb link doesn't get over that, even with adbd running again. So after "adb root" the checks talk to
-# adbd over the network instead, where a stopped adbd simply closes the connection and a new one can be made.
-TCP = "127.0.0.1:5600"
-RELAY = """echo $$ > /acct/cgroup.procs
+# When the Store becomes the phone's owner it has Android stop adbd (part of the install lock; Android's own log shows
+# it), and the emulator's adb link doesn't get over that. So once "adb root" has started it, a small root script inside
+# the emulator fetches the commands from here itself, and adb isn't needed any more. Only these checks have it.
+AGENT = """echo $$ > /acct/cgroup.procs
 cd /data/local/tmp
+H=http://10.0.2.2:5701
 while true; do
-  rm -f pipe; mkfifo pipe
-  toybox nc 10.0.2.2 5701 < pipe | toybox nc 127.0.0.1 5555 > pipe
-  sleep 1
+  curl -s -f -m 40 -D agent.head -o agent.cmd $H/next || { sleep 1; continue; }
+  id=$(grep -i '^x-id:' agent.head | tr -dc 0-9)
+  [ -n "$id" ] || continue
+  timeout 240 sh agent.cmd > agent.out 2>&1 < /dev/null
+  rc=$?
+  until curl -s -f -m 60 -o /dev/null --data-binary @agent.out "$H/done?id=$id&rc=$rc"; do sleep 1; done
 done
 """
-relayed = False
+agent = None
 
 
-def relay():
-    """The way in when the emulator's own port redirection doesn't reach adbd: the emulator calls out to here."""
-    inside = socket.create_server(("0.0.0.0", 5701), backlog=1)
-    outside = socket.create_server(("127.0.0.1", 5602))
+class Agent:
+    def __init__(self):
+        self.lock, self.last = threading.Condition(), 0
+        self.waiting, self.answers, self.files = None, {}, {}
+        me = self
 
-    def copy(a, b):
-        try:
-            while data := a.recv(65536):
-                b.sendall(data)
-        except OSError:
-            pass
-        for s in (a, b):
-            try:
-                s.shutdown(socket.SHUT_RDWR)
-            except OSError:
+        class Talk(http.server.BaseHTTPRequestHandler):
+            def reply(self, data=b"", code=200, **headers):
+                self.send_response(code)
+                for k, v in headers.items():
+                    self.send_header(k.replace("_", "-"), v)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                if self.path.startswith("/file/"):
+                    return self.reply(pathlib.Path(me.files[self.path[6:]]).read_bytes())
+                with me.lock:
+                    me.lock.wait_for(lambda: me.waiting, 20)
+                    job = me.waiting
+                    if job:
+                        self.reply(job[1].encode(), X_Id=str(job[0]))
+                    else:
+                        self.reply()
+
+            def do_POST(self):
+                data = self.rfile.read(int(self.headers["Content-Length"]))
+                m = re.search(r"id=(\d+)&rc=(\d+)", self.path)
+                with me.lock:
+                    if m:
+                        me.answers[int(m[1])] = (int(m[2]), data)
+                        if me.waiting and me.waiting[0] == int(m[1]):
+                            me.waiting = None
+                        me.lock.notify_all()
+                    else:
+                        me.files[self.path[6:]] = data
+                self.reply()
+
+            def log_message(self, *args):
                 pass
+        threading.Thread(target=http.server.ThreadingHTTPServer(("0.0.0.0", 5701), Talk).serve_forever, daemon=True).start()
 
-    def serve():
-        while True:
-            here, _ = outside.accept()
-            there, _ = inside.accept()
-            for pair in ((here, there), (there, here)):
-                threading.Thread(target=copy, args=pair, daemon=True).start()
-    threading.Thread(target=serve, daemon=True).start()
+    def run(self, cmd, wait):
+        with self.lock:
+            self.last += 1
+            n = self.last
+            self.waiting = (n, cmd)
+            self.lock.notify_all()
+            if not self.lock.wait_for(lambda: n in self.answers, wait):
+                self.waiting = None
+                raise subprocess.TimeoutExpired(cmd, wait)
+            rc, data = self.answers.pop(n)
+        return rc, data.decode(errors="replace")
 
-
-def connect(tries=20):
-    for _ in range(tries):
-        host("adb", "disconnect", TCP)
-        host("adb", "connect", TCP)
-        if host("adb", "-s", TCP, "shell", "echo ready") == "ready":
-            return True
-        time.sleep(1.5)
-    return False
-
-
-def over_the_network():
-    global TCP, relayed
-    print(host("adb", "emu", "redir", "add", "tcp:5600:5555"), flush=True)
-    if not connect(3):
-        (OUT / "relay.sh").write_text(RELAY)
-        adb("push", str(OUT / "relay.sh"), "/data/local/tmp/relay.sh")
-        host("adb", "disconnect", TCP)
-        relay()
-        shell("setsid nohup sh /data/local/tmp/relay.sh >/dev/null 2>&1 </dev/null &")
-        TCP, relayed = "127.0.0.1:5602", True
-        if not connect(6):
-            raise RuntimeError("adbd can't be reached over the network either")
-    os.environ["ANDROID_SERIAL"] = TCP
-    ok(f"adb over the network ({'the relay' if relayed else 'the emulator redirection'})")
+    def adb(self, args, wait):
+        """The few adb commands the checks use after the start."""
+        what, rest = args[0], args[1:]
+        if what in ("shell", "exec-out"):
+            return self.run(" ".join(rest), wait)
+        if what == "logcat":
+            return self.run("logcat " + " ".join(f"'{a}'" for a in rest), wait)
+        if what == "push":
+            self.files["push"] = rest[0]
+            return self.run(f"curl -s -f -o '{rest[1]}' http://10.0.2.2:5701/file/push", wait)
+        if what == "pull":
+            self.files.pop("pull", None)
+            rc, out = self.run(f"curl -s -f -o /dev/null --data-binary '@{rest[0]}' http://10.0.2.2:5701/file/pull", wait)
+            if not rc:
+                pathlib.Path(rest[1]).write_bytes(self.files["pull"])
+            return rc, out
+        raise ValueError(f"not without adb: {args}")
 
 
-def reconnect(args):
-    """adb gave no answer. Says whether Android itself still runs, by ways that need no adbd (the emulator's own
-    console and its log written on this side), and then makes a new connection."""
-    print(f"NO ANSWER: adb {args}\n  adb devices: {host('adb', 'devices')}", flush=True)
-    print(f"  picture by the emulator's console: {host('adb', '-s', 'emulator-5554', 'emu', 'screenrecord', 'screenshot', str(OUT.resolve()))}", flush=True)
+def host(*cmd):
+    try:
+        return subprocess.run(cmd, timeout=20, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout.strip()
+    except subprocess.TimeoutExpired:
+        return "no answer in 20 s"
+
+
+def without_adb():
+    global agent
+    (OUT / "agent.sh").write_text(AGENT)
+    adb("push", str(OUT / "agent.sh"), "/data/local/tmp/agent.sh")
+    new = Agent()
+    shell("setsid nohup sh /data/local/tmp/agent.sh >/data/local/tmp/agent.log 2>&1 </dev/null &")
+    try:
+        rc, out = new.run("echo ready; id -u", 60)
+    except subprocess.TimeoutExpired:
+        print(shell("cat /data/local/tmp/agent.log; ls -l /data/local/tmp /system/bin/curl; ps -ef | grep agent; "
+                    "curl -v -m 10 http://10.0.2.2:5701/next; ip addr; ip rule; ip route show table all"), flush=True)
+        raise
+    need(out.split() == ["ready", "0"], "the emulator fetches its commands itself, without adb")
+    agent = new
+
+
+def no_answer(args):
+    """Says whether Android itself still runs, by the emulator's own console and the log written on this side."""
+    print(f"NO ANSWER: {args}", flush=True)
+    print(f"  a picture by the emulator's console: {host('adb', '-s', 'emulator-5554', 'emu', 'screenrecord', 'screenshot', str(OUT.resolve()))}", flush=True)
     log = pathlib.Path("smoke-out/guest-logcat.txt")
     if log.exists():
         print("  the end of Android's own log:", flush=True)
-        print("\n".join("    " + x for x in log.read_text(errors="replace").splitlines()[-12:]), flush=True)
-    if not connect():
-        raise RuntimeError(f"adb gave no answer to {args} and could not connect again")
-    print("  connected again: " + host("adb", "shell", "uptime; tail -3 /data/local/tmp/keep.log"), flush=True)
+        print("\n".join("    " + x for x in log.read_text(errors="replace").splitlines()[-15:]), flush=True)
 
 
-def adb(*args, check=True, wait=60):
-    """The Store turns USB debugging off as it should; a root loop on the emulator starts adbd again, so try again."""
-    for attempt in range(12):
-        try:
+def adb(*args, check=True, wait=90):
+    try:
+        if agent:
+            code, out = agent.adb(args, wait)
+        else:
             r = subprocess.run(["adb", *args], timeout=wait, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        except subprocess.TimeoutExpired:
-            if attempt >= 2:
-                raise
-            reconnect(args)
-            continue
-        if r.returncode and re.search(r"device offline|no devices|device '.*' not found$|error: closed|device still", r.stdout.strip()):
-            connect() if os.environ.get("ANDROID_SERIAL") == TCP else time.sleep(2)
-            continue
-        if check and r.returncode:
-            raise RuntimeError(f"{args}: {r.stdout}")
-        return r.stdout
-    raise RuntimeError(f"adb did not come back for {args}")
+            code, out = r.returncode, r.stdout
+    except subprocess.TimeoutExpired:
+        no_answer(args)
+        raise
+    if check and code:
+        raise RuntimeError(f"{args}: {out}")
+    return out
 
 
 base.adb = adb
 
 
-def shell(cmd, check=False, wait=60):
+def shell(cmd, check=False, wait=90):
     return adb("shell", cmd, check=check, wait=wait)
 
 
@@ -366,12 +398,8 @@ def prepare(names):
         shell(f"ime disable {ime}")
     publish(RADIO, "Radio", "2.0")
 
-    (OUT / "keep.sh").write_text(KEEP)
-    adb("push", str(OUT / "keep.sh"), "/data/local/tmp/keep.sh")
-    shell("setsid nohup sh /data/local/tmp/keep.sh >/data/local/tmp/keep.log 2>&1 </dev/null &")
-    time.sleep(2)
-    over_the_network()
-    result = shell(f"dpm set-device-owner {STORE}/.core.AdminReceiver", wait=25)
+    without_adb()
+    result = shell(f"dpm set-device-owner {STORE}/.core.AdminReceiver")
     print(result, flush=True)
     time.sleep(8)
     need(STORE in shell("dumpsys device_policy | grep -A4 'Device Owner'"), "the Store is device owner")
@@ -390,8 +418,8 @@ def first_password():
 
 
 def restart():
-    shell("setprop sys.boot_completed 0; stop; sleep 2; start")
-    until("Android is up again", lambda: shell("getprop sys.boot_completed").strip() == "1", 180)
+    shell("setprop sys.boot_completed 0; stop; sleep 2; start", wait=240)
+    until("Android is up again", lambda: shell("getprop sys.boot_completed", wait=180).strip() == "1", 180)
     time.sleep(15)
     key("WAKEUP")
     shell("wm dismiss-keyguard")
