@@ -10,6 +10,7 @@ android {
 
     defaultConfig {
         applicationId = "com.shomer.store"
+        testInstrumentationRunner = "com.shomer.store.OrdinaryPolicyInstrumentation"
         minSdk = 30
         // 29 keeps legacy file access (requestLegacyExternalStorage) so the local APK picker can read
         // /sdcard/Download on Android 11 without the all-files permission.

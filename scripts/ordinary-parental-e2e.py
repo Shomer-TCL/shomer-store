@@ -1,0 +1,19 @@
+"""Run only the ordinary Store state contract on the disposable emulator left by base smoke test."""
+import pathlib
+import subprocess
+import sys
+import android_e2e as base
+
+def main():
+    base.disposable_emulator()
+    assert base.packages() == {base.PACKAGE}, base.packages()
+    # An unsigned/untrusted shell caller cannot read the signature-protected provider.
+    denied = base.adb("shell", "content", "query", "--uri", "content://com.shomer.store.parental/state", check=False)
+    assert "Permission Denial" in denied or "SecurityException" in denied, denied
+    base.install_exact("app/build/outputs/apk/androidTest/debug", test=True)
+    result = base.adb("shell", "am", "instrument", "-w", "com.shomer.store.test/com.shomer.store.OrdinaryPolicyInstrumentation")
+    print(result, flush=True)
+    assert "PASS ordinary provider:" in result and "INSTRUMENTATION_CODE: -1" in result, result
+    print("PASS signature permission rejects untrusted shell; same-signed instrumentation verifies read-only state.")
+if __name__ == "__main__":
+    main()

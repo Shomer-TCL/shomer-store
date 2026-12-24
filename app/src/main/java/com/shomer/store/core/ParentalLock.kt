@@ -95,6 +95,7 @@ class ParentalLock private constructor(private val context: Context) {
             is Int -> edit.putInt(key, value)
             is Long -> edit.putLong(key, value)
             is Boolean -> edit.putBoolean(key, value)
+            else -> Unit
         } }
         edit.commit()
     }
