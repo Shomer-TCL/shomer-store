@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.app.Dialog
 import android.content.Context
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -18,6 +19,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import com.shomer.store.BuildConfig
 import com.shomer.store.R
@@ -113,7 +115,13 @@ class PasswordDialog private constructor(
         root.addView(input, wide(top = 8f))
         root.addView(keys, wide(top = 6f))
         root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, d(30f)).apply { topMargin = d(10f) })
-        setContentView(root)
+        // A keyboard on the screen leaves little room. Squeezed, the field would get no height at all, and Android
+        // takes the focus from a view without a size: what is typed then goes nowhere. So the rows keep their height
+        // and scroll instead.
+        setContentView(ScrollView(context).apply {
+            isFocusable = false
+            addView(root, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        })
         window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         useKeys()
@@ -141,6 +149,8 @@ class PasswordDialog private constructor(
         }
         note.setTextColor(context.getColor(if (problem == null) R.color.dim else R.color.warn))
         note.visibility = if (note.text.isEmpty()) View.GONE else View.VISIBLE
+        // Another height above the field moves it: back into view.
+        input.post { if (input.isFocused) input.requestRectangleOnScreen(Rect(0, 0, input.width, input.height), true) }
     }
 
     private fun go(next: Step, problem: String? = null) {
