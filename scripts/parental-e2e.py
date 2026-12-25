@@ -555,22 +555,46 @@ def car(method, app=""):
     return line[0]
 
 
+def keyboard_state():
+    """The keyboards Android has enabled, whether it says one is open, and whether one's window is drawn."""
+    enabled = shell("settings get secure enabled_input_methods").strip()
+    enabled = "" if enabled == "null" else enabled
+    asked = re.findall(r"mInputShown=(\w+)", shell("dumpsys input_method"))
+    windows = re.split(r"\n  Window #\d+ ", shell("dumpsys window windows"))
+    drawn = [w for w in windows if re.match(r"Window\{\S+ u\d+ InputMethod\}", w) and "isVisible=true" in w]
+    return {"listed": shell("ime list -s").split(), "enabled": enabled, "open": asked == ["true"], "drawn": bool(drawn)}
+
+
 def keyboard_shown():
-    return "mInputShown=true" in shell("dumpsys input_method")
+    state = keyboard_state()
+    return state["open"] and state["drawn"]
+
+
+def keyboards(what, change, right, seconds=30):
+    """Changes the keyboards and waits until Android has it so; says what it saw when that never comes."""
+    print(shell(change).strip(), flush=True)
+    try:
+        until(what, lambda: right(keyboard_state()), seconds)
+    except RuntimeError as e:
+        raise RuntimeError(f"{e}; seen: {keyboard_state()}") from None
 
 
 def keyboards_off():
-    """The phone has keys, no keyboard on the screen. Android turns its own on again when it starts and finds none."""
-    def off():
-        for ime in shell("ime list -s").split():
-            shell(f"ime disable {ime}")
-        return not shell("ime list -s").split() and not keyboard_shown()
-    until("no keyboard on the screen", off, 30)
+    """The phone has keys, no keyboard on the screen. Android turns its own on again when it starts and finds none.
+    The "ime" command can't be used: with the Store as owner Android refuses it (debugging features are off), so
+    this root shell writes the settings Android itself keeps and follows. The enabled ones go first, or it would
+    choose one of them again."""
+    keyboards("no keyboard on the screen",
+              "settings delete secure enabled_input_methods; settings delete secure default_input_method",
+              lambda now: not now["listed"] and not now["enabled"] and not now["open"] and not now["drawn"])
 
 
 def keyboard_on():
     ime = next(i for i in shell("ime list -a -s").split() if "inputmethod.latin" in i)
-    print(shell(f"settings put secure show_ime_with_hard_keyboard 1; ime enable {ime}; ime set {ime}"), flush=True)
+    keyboards("the keyboard is on",
+              f"settings put secure show_ime_with_hard_keyboard 1; settings put secure enabled_input_methods {ime}; "
+              f"settings put secure default_input_method {ime}",
+              lambda now: now["listed"] == [ime])
 
 
 def prepare(names, store="app/build/outputs/apk/debug"):
@@ -653,7 +677,8 @@ def restart():
 
 
 def link():
-    """Only the way the checks talk to the emulator: before and after the Store turns debugging off, and after a restart."""
+    """The short run: the way the checks talk to the emulator, before and after the Store turns debugging off and after
+    a restart, and the keyboard on and off."""
     prepare(())
     need(shell("settings get global adb_enabled").strip() == "0", "the Store has turned USB debugging off")
     print("adbd:", shell("getprop init.svc.adbd").strip(), "| adb devices:", host("adb", "devices").splitlines()[1:], flush=True)
@@ -667,7 +692,14 @@ def link():
         need(field("screen_title") == "Store", "the Store opens and its screen can be read" + again)
         shot("link" + again.replace(" ", "-"))
         if not again:
+            print("before the restart:", keyboard_state(), flush=True)
             restart()
+            print("after it:", keyboard_state(), flush=True)
+            print("the ime command now says:", shell("ime disable com.android.inputmethod.latin/.LatinIME").strip(), flush=True)
+    first_password_with_a_keyboard()
+    ok("the first password, with a keyboard on the screen after a restart")
+    restart()
+    need(not keyboard_shown(), "and none on the screen after another restart")
     print("PASS: the link.")
 
 

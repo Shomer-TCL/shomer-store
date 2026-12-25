@@ -2,6 +2,11 @@ name: Shomer Store emulator E2E
 
 on:
   workflow_dispatch:
+    inputs:
+      short:
+        description: Only the restart and the keyboard, not the long checks
+        type: boolean
+        default: false
   push:
     branches: [main, 'store-*', full-parental]
     paths:
@@ -46,7 +51,26 @@ jobs:
           bash scripts/testapps/build.sh testapps-out
           curl -fsS -H "Authorization: Bearer $TOKEN" \
             'https://api.github.com/repos/Shomer-TCL/releases/releases?per_page=100' > testapps-out/releases.json
+      - name: Allow runner group to use KVM
+        run: |
+          sudo chown root:"$(id -gn)" /dev/kvm
+          sudo chmod 0660 /dev/kvm
+      - name: Free runner disk for the emulator
+        # The emulator needs about 7.4 GB for its default data partition; runners now
+        # have 4-7 GB free. Drop preinstalled toolchains this job never uses.
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost "$AGENT_TOOLSDIRECTORY/CodeQL"; df -h /
+      - name: The short run, only the restart and the keyboard
+        if: ${{ inputs.short }}
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: default
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -logcat *:V -logcat-output ${{ github.workspace }}/smoke-out/guest-logcat.txt
+          script: python3 scripts/parental-e2e.py link
       - name: Build Store 0.1.4 as published, for the update check
+        if: ${{ !inputs.short }}
         run: |
           git fetch --depth 1 origin bad15c11f92ac140b7fcbb4e490c2e9319ff362e
           git worktree add "$RUNNER_TEMP/store-0.1.4" FETCH_HEAD
@@ -56,6 +80,7 @@ jobs:
           cp "$RUNNER_TEMP"/store-0.1.4/app/build/outputs/apk/debug/*.apk store-0.1.4/store.apk
           cp "$RUNNER_TEMP"/store-0.1.4/app/build/outputs/apk/androidTest/debug/*.apk store-0.1.4/test.apk
       - name: Build two newer Stores and one with another key, for the self-update check
+        if: ${{ !inputs.short }}
         run: |
           out=app/build/outputs/apk/debug
           mv "$out" this-store
@@ -70,15 +95,8 @@ jobs:
           "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" sign --v4-signing-enabled false \
             --ks "$RUNNER_TEMP/other.jks" --ks-pass pass:android \
             --out testapps-out/com.shomer.store-9.0.1-otherkey.apk testapps-out/com.shomer.store-9.0.1.apk
-      - name: Allow runner group to use KVM
-        run: |
-          sudo chown root:"$(id -gn)" /dev/kvm
-          sudo chmod 0660 /dev/kvm
-      - name: Free runner disk for the emulator
-        # The emulator needs about 7.4 GB for its default data partition; runners now
-        # have 4-7 GB free. Drop preinstalled toolchains this job never uses.
-        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost "$AGENT_TOOLSDIRECTORY/CodeQL"; df -h /
       - name: Verify safe offline startup and owner status on Android 11
+        if: ${{ !inputs.short }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 30
@@ -88,7 +106,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: python3 scripts/android-e2e.py && python3 scripts/parental-state-e2e.py && python3 scripts/upgrade-e2e.py
       - name: Parental controls with the Store as device owner on Android 11
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.short && steps.build.outcome == 'success' }}
         timeout-minutes: 45
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
@@ -99,7 +117,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -wipe-data -logcat *:V -logcat-output ${{ github.workspace }}/smoke-out/guest-logcat.txt
           script: python3 scripts/parental-e2e.py
       - name: The Store in /system updates itself on Android 11
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.short && steps.build.outcome == 'success' }}
         timeout-minutes: 45
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
