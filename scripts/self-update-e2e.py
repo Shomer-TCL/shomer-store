@@ -56,6 +56,13 @@ def said(what):
     return re.search(what, shell("logcat -d -s ShomerUpdater:V"))
 
 
+def look_for_updates():
+    """The list on the screen is the one from when it was opened; this asks for it again, as the user does."""
+    p.store()
+    p.menu("Check for updates")
+    time.sleep(6)
+
+
 def on_guard(when):
     """What the Store has to be at any time, looked at without opening it."""
     until(f"{when}: the Store is running", pid, 60)
@@ -112,6 +119,7 @@ def main():
 
     with part("an ordinary update of the Store stays off with the controls on"):
         p.publish(STORE, "Store", NEXT)
+        look_for_updates()
         p.update_off("Store")
         shell("logcat -c")
         job()
@@ -186,6 +194,7 @@ def main():
         p.publish(STORE, "Store", LATER)
         p.open_controls(p.FIRST)
         p.switch(False)
+        look_for_updates()
         shell("logcat -c")
         p.update_works("Store", STORE, LATER)
         until("it says so", lambda: said(rf"own update to {re.escape(LATER)}: DONE"), 60)
@@ -211,4 +220,13 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    p.OUT.mkdir(exist_ok=True)
+    try:
+        main()
+    except Exception:
+        try:
+            p.shot("self-update-failed")
+            (p.OUT / "self-update-logcat.txt").write_text(p.adb("logcat", "-d", check=False), encoding="utf-8")
+        except Exception as e:
+            print("no diagnostics:", e)
+        raise
