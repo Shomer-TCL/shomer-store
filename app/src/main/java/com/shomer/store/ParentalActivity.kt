@@ -7,6 +7,7 @@ import com.shomer.store.core.Entry
 import com.shomer.store.core.Parental
 import com.shomer.store.core.Parental.Choice
 import com.shomer.store.core.ParentalLock
+import com.shomer.store.core.ParentalState
 import com.shomer.store.core.Policy
 import com.shomer.store.ui.Bg
 import com.shomer.store.ui.BusyDialog
@@ -74,14 +75,19 @@ class ParentalActivity : ListScreen() {
         }
     }
 
-    /** Store 0.1.4 also let Camera, Clock and Contacts be blocked: such a choice stays, and can be taken back here. */
+    /** Store 0.1.4 also let Clock and Contacts be blocked: such a choice stays, and can be taken back here. Car has no
+     *  place in the launcher, as it shows only in the car, and can be blocked all the same. */
     private fun listed(pkg: String, launchable: Set<String>) =
-        pkg in Parental.recorded(this) || pkg in launchable && Parental.blockable(this, pkg)
+        pkg in Parental.recorded(this) || (pkg in launchable || pkg == ParentalState.CAR_APP) && Parental.blockable(this, pkg)
 
     /** [held]: the app the ring is on. It stays there when apps came or went meanwhile, or the next OK would be for another app. */
     private fun draw(held: String?) {
         val on = Parental.isOn(this)
-        setStatus(if (!on && pages.any { it.choice != Choice.ALLOWED }) "Off: nothing is blocked now. Your choices are kept." else null)
+        setStatus(when {
+            !on && pages.any { it.choice != Choice.ALLOWED } -> "Off: nothing is blocked now. Your choices are kept."
+            on && pages.any { it.pkg == ParentalState.CAR_APP && it.choice != Choice.ALLOWED } -> "Car is blocked, so only-in-the-car apps are too."
+            else -> null
+        })
         val rows = mutableListOf(Row(
             "Parental controls",
             if (on) "Installs and updates are off, except required ones" else "Turn on to block apps, installs and updates",
@@ -120,10 +126,14 @@ class ParentalActivity : ListScreen() {
     private fun choose(app: App) {
         val why = mapOf(
             Choice.ALLOWED to "Works as usual",
-            Choice.BLOCKED to "Gone from the phone and the car; its data stays",
+            Choice.BLOCKED to when (app.pkg) {
+                ParentalState.MESSAGES -> "Can't be opened, no alerts; new texts are kept"
+                ParentalState.CAR_APP -> "Nothing opens in the car, only-in-the-car apps too"
+                else -> "Gone from the phone and the car; its data stays"
+            },
             Choice.CAR to "Gone from the phone; opens in the car if it is in the car's apps",
         )
-        ListDialog(this, app.name, Choice.values().filter { it == Choice.ALLOWED || it == app.choice || Parental.blockable(this, app.pkg) }.map { c ->
+        ListDialog(this, app.name, Parental.offered(this, app.pkg, app.choice).map { c ->
             Row(c.label, why[c], badge = if (c == app.choice) "Now" else null, onClick = {
                 if (c != app.choice) change("One moment…", "${app.name}: ${c.label.lowercase()}") { Parental.choose(this, app.pkg, c) }
             })

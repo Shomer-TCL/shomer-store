@@ -3,6 +3,11 @@ name: Parental controls on a whole phone
 # The Store, Launcher, Car and Settings built from source and put together on one Android 11 emulator.
 on:
   workflow_dispatch:
+    inputs:
+      own_apps:
+        description: Only Messages, Camera and Car
+        type: boolean
+        default: false
   push:
     branches: ['store-*', full-parental]
     paths:
@@ -20,7 +25,7 @@ env:
 jobs:
   phone:
     runs-on: ubuntu-24.04
-    timeout-minutes: 170
+    timeout-minutes: 200
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,6 +60,7 @@ jobs:
         run: |
           bash .github/scripts/gradle-retry.sh --no-daemon :app:assembleDebug -PSTORE_API_BASE=http://10.0.2.2:8099
           bash scripts/testapps/build.sh testapps-out
+          bash scripts/testapps/released.sh testapps-out
           curl -fsS -H "Authorization: Bearer $TOKEN" \
             'https://api.github.com/repos/Shomer-TCL/releases/releases?per_page=100' > testapps-out/releases.json
       - name: Build the Launcher, Settings and Car
@@ -78,6 +84,7 @@ jobs:
             "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$f" | grep -i c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8
           done
       - name: Build Home 0.1.6 and Store 0.1.4 as published, for the pairs of an old and a new one
+        if: ${{ !inputs.own_apps }}
         run: |
           mkdir -p pair-apks/store
           retry="$PWD/.github/scripts/gradle-retry.sh"
@@ -100,6 +107,7 @@ jobs:
           sudo chmod 0660 /dev/kvm
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost "$AGENT_TOOLSDIRECTORY/CodeQL" others; df -h /
       - name: Parental controls with the real Store, Launcher, Car and Settings
+        if: ${{ !inputs.own_apps }}
         timeout-minutes: 70
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
@@ -109,9 +117,20 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -logcat *:V -logcat-output ${{ github.workspace }}/smoke-out/guest-logcat.txt
           script: python3 scripts/phone-e2e.py
+      - name: Messages, Camera and Car blocked, with the released apps
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        timeout-minutes: 60
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: default
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -wipe-data -logcat *:V -logcat-output ${{ github.workspace }}/smoke-out/guest-logcat-own-apps.txt
+          script: python3 scripts/ownapps-e2e.py phone
       - name: Home 0.1.6 as published with this Store
         # Its own result, whatever the one before it said.
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.own_apps && steps.ready.outcome == 'success' }}
         timeout-minutes: 45
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
@@ -123,7 +142,7 @@ jobs:
           script: python3 scripts/pairs-e2e.py old-home
       - name: The new Home with Store 0.1.4 as published
         # Its own result, whatever the one before it said.
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.own_apps && steps.ready.outcome == 'success' }}
         timeout-minutes: 45
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:

@@ -11,6 +11,10 @@ on:
         description: Only the Store updating itself
         type: boolean
         default: false
+      own_apps:
+        description: Only Messages, Camera and Car
+        type: boolean
+        default: false
   push:
     branches: [main, 'store-*', full-parental]
     paths:
@@ -24,7 +28,7 @@ permissions:
 jobs:
   android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 190
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,6 +57,7 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           bash scripts/testapps/build.sh testapps-out
+          bash scripts/testapps/released.sh testapps-out
           curl -fsS -H "Authorization: Bearer $TOKEN" \
             'https://api.github.com/repos/Shomer-TCL/releases/releases?per_page=100' > testapps-out/releases.json
       - name: Allow runner group to use KVM
@@ -74,7 +79,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -logcat *:V -logcat-output ${{ github.workspace }}/smoke-out/guest-logcat.txt
           script: python3 scripts/parental-e2e.py link
       - name: Build Store 0.1.4 as published, for the update check
-        if: ${{ !inputs.short }}
+        if: ${{ !inputs.short && !inputs.own_apps }}
         run: |
           git fetch --depth 1 origin bad15c11f92ac140b7fcbb4e490c2e9319ff362e
           git worktree add "$RUNNER_TEMP/store-0.1.4" FETCH_HEAD
@@ -84,7 +89,7 @@ jobs:
           cp "$RUNNER_TEMP"/store-0.1.4/app/build/outputs/apk/debug/*.apk store-0.1.4/store.apk
           cp "$RUNNER_TEMP"/store-0.1.4/app/build/outputs/apk/androidTest/debug/*.apk store-0.1.4/test.apk
       - name: Build two newer Stores and one with another key, for the self-update check
-        if: ${{ !inputs.short }}
+        if: ${{ !inputs.short && !inputs.own_apps }}
         run: |
           out=app/build/outputs/apk/debug
           mv "$out" this-store
@@ -100,7 +105,7 @@ jobs:
             --ks "$RUNNER_TEMP/other.jks" --ks-pass pass:android \
             --out testapps-out/com.shomer.store-9.0.1-otherkey.apk testapps-out/com.shomer.store-9.0.1.apk
       - name: Verify safe offline startup and owner status on Android 11
-        if: ${{ !inputs.short && !inputs.self_update }}
+        if: ${{ !inputs.short && !inputs.own_apps && !inputs.self_update }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 30
@@ -110,7 +115,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: python3 scripts/android-e2e.py && python3 scripts/parental-state-e2e.py && python3 scripts/upgrade-e2e.py
       - name: Parental controls with the Store as device owner on Android 11
-        if: ${{ !cancelled() && !inputs.short && !inputs.self_update && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.short && !inputs.own_apps && !inputs.self_update && steps.build.outcome == 'success' }}
         timeout-minutes: 45
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
@@ -120,8 +125,19 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -wipe-data -logcat *:V -logcat-output ${{ github.workspace }}/smoke-out/guest-logcat.txt
           script: python3 scripts/parental-e2e.py
+      - name: Messages, Camera and Car blocked, with the released apps
+        if: ${{ !cancelled() && !inputs.short && !inputs.self_update && steps.build.outcome == 'success' }}
+        timeout-minutes: 45
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: default
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -wipe-data -logcat *:V -logcat-output ${{ github.workspace }}/smoke-out/guest-logcat-own-apps.txt
+          script: python3 scripts/ownapps-e2e.py store
       - name: The Store in /system updates itself on Android 11
-        if: ${{ !cancelled() && !inputs.short && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.short && !inputs.own_apps && steps.build.outcome == 'success' }}
         timeout-minutes: 45
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:

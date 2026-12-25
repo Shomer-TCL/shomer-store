@@ -9,7 +9,7 @@ class ParentalStateTest {
 
     @Test fun essentialAndMalformedPackagesCannotBeBlocked() {
         val never = listOf("com.shomer.store", "com.shomer.launcher", "com.shomer.settings",
-            "com.shomer.phone", "com.shomer.messages", "", "bad space", "bad", "1.test", "a." + "b".repeat(254))
+            "com.shomer.phone", "", "bad space", "bad", "1.test", "a." + "b".repeat(254))
         for (pkg in never) assertFalse(pkg, ParentalState.canBlock(pkg))
         assertTrue(ParentalState.canBlock(radio))
         assertEquals(setOf(radio), ParentalState().changed { it.copy(blocked = never.toSet() + radio) }.blocked)
@@ -17,6 +17,30 @@ class ParentalStateTest {
         // Not even from a damaged file.
         val damaged = ParentalState(on = true, blocked = never.toSet())
         for (pkg in never) assertFalse(pkg, damaged.isBlocked(pkg))
+    }
+
+    @Test fun messagesCameraAndCarCanBeBlockedButNotOnlyInTheCar() {
+        val ours = setOf("com.shomer.messages", "com.shomer.camera", "com.shomer.aare")
+        val blocked = ParentalState(on = true).changed { it.copy(blocked = ours) }
+        assertEquals(ours, blocked.blocked)
+        for (pkg in ours) assertTrue(pkg, blocked.isBlocked(pkg))
+        for (pkg in ours) assertFalse(pkg, blocked.changed { it.copy(on = false) }.isBlocked(pkg))
+        assertEquals(setOf(maps), ParentalState().changed { it.copy(car = ours + maps) }.car)
+        for (pkg in ours) assertFalse(pkg, ParentalState.canBeCarOnly(pkg))
+        assertTrue(ParentalState.canBeCarOnly(maps))
+    }
+
+    @Test fun aSweepLeavesOutWhatIsBlockedAndNothingElse() {
+        val all = Config.protectedPackages
+        val ours = setOf("com.shomer.messages", "com.shomer.camera", "com.shomer.aare")
+        assertTrue(all.containsAll(ours + setOf("com.shomer.store", "com.shomer.phone", "com.shomer.settings", "com.shomer.launcher")))
+        try {
+            Config.heldBack = { setOf("com.shomer.camera") }
+            assertEquals(all - "com.shomer.camera", Config.protectedPackages)
+            // Blocked or not, it stays one of ours: no Uninstall, Disable, Force stop or Clear data.
+            for (pkg in all) assertTrue(pkg, Config.isProtected(pkg, "com.shomer.store"))
+        } finally { Config.heldBack = { emptySet() } }
+        assertEquals(all, Config.protectedPackages)
     }
 
     @Test fun blockedAndCarOnlyAreKeptOffThePhoneOnlyWhileOn() {

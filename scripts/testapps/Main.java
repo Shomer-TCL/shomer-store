@@ -15,7 +15,7 @@ import android.widget.TextView;
 /**
  * One small app under several names for the emulator check of parental controls. It counts how often it was opened
  * (so lost data shows), puts up a notification and uses a little data. Asked with "page", it asks Settings for that
- * app's page. Under the Car app's name it also asks the Store what Car asks.
+ * app's page, and with "sms" it opens that link inside its own task, as Contacts does. Under the Car app's name it also asks the Store what Car asks.
  */
 public class Main extends Activity {
     private static final Uri STORE = Uri.parse("content://com.shomer.store.parental");
@@ -37,6 +37,18 @@ public class Main extends Activity {
         useData();
         car(getIntent());
         page(getIntent());
+        sms(getIntent());
+    }
+
+    private void sms(Intent intent) {
+        String link = intent.getStringExtra("sms");
+        if (link == null) return;
+        try {
+            startActivity(new Intent(Intent.ACTION_SENDTO, Uri.parse(link)));
+            Log.i("ShomerTest", "sms link asked");
+        } catch (Exception e) {
+            Log.i("ShomerTest", "sms link: " + e);
+        }
     }
 
     /** About 200 kB to the emulator's host, where nobody listens: enough for a row in Settings' Data usage. */
@@ -62,6 +74,7 @@ public class Main extends Activity {
         super.onNewIntent(intent);
         car(intent);
         page(intent);
+        sms(intent);
     }
 
     private void car(Intent intent) {

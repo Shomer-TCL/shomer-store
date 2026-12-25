@@ -17,6 +17,9 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
 
+    <!-- Car's own (signature): to have it end a car session before parental controls block it. -->
+    <uses-permission android:name="com.shomer.aare.permission.CAR_APPS" />
+
     <!-- Privileged permissions: every one of these must be listed in
          docs/privapp-permissions-com.shomer.store.xml (the ROM ships it in /system/etc/permissions). -->
     <uses-permission android:name="android.permission.INSTALL_PACKAGES" tools:ignore="ProtectedPermissions" />

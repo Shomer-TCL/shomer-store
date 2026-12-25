@@ -335,18 +335,23 @@ def kept_off(why):
     need(offered.get(MAPS, ("", False, False))[2], f"{why}: Settings' Car apps offers the only-in-the-car one, marked so")
 
 
-def main():
+def set_up(before=None):
+    """The real apps and the test apps on the phone, the Store its owner, our Launcher its home screen."""
     for apk in ("launcher", "aare", "aare-test", "settings"):
         result = adb("install", "-t", "-g", f"phone-apks/{apk}.apk")
         need("Success" in result, f"{apk} put on the phone")
     need("INJECT_EVENTS: granted=true" in shell(f"dumpsys package {CAR}"), "the apps have the rights they have on the phone")
-    p.prepare((f"{GAMES}-1.0", f"{RADIO}-1.0", f"{MAPS}-1.0", f"{NOTES}-1.0"))
+    p.prepare((f"{GAMES}-1.0", f"{RADIO}-1.0", f"{MAPS}-1.0", f"{NOTES}-1.0"), before=before)
     # Installed before the Store here, so Android has to grant this once the Store brings the permission.
     for pkg in ("com.shomer.launcher", "com.shomer.settings", "com.shomer.aare"):
         need("com.shomer.store.permission.READ_PARENTAL_STATE: granted=true" in shell(f"dumpsys package {pkg}"),
              f"{pkg} may read the parental state")
     shell(f"cmd package set-home-activity {LAUNCHER}/.HomeActivity")
     shell(f"cmd notification allow_listener {LAUNCHER}/{LAUNCHER}.NotifListener")
+
+
+def main():
+    set_up()
     for pkg in (GAMES, RADIO, MAPS, NOTES):
         need(p.opens(pkg) == 1, f"{pkg} opens before any block")
 

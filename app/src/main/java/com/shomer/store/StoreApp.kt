@@ -5,7 +5,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import com.shomer.store.core.Config
 import com.shomer.store.core.Guard
+import com.shomer.store.core.Parental
 import com.shomer.store.core.SelfUpdate
 import com.shomer.store.core.UpdateJobService
 import com.shomer.store.core.parentalAsync
@@ -15,6 +17,8 @@ class StoreApp : Application() {
         super.onCreate()
         // Always on: keep the TCL flip phone's MenuBar strip out of every activity's window.
         TclMenuBar.install(this)
+        // Before the first sweep, or that would bring blocked apps of ours back.
+        Config.heldBack = { Parental.heldBack(this) }
         SelfUpdate.onStart(this)
         // OwnerService keeps the process running, so this receiver sees every install as it happens.
         val filter = IntentFilter().apply {

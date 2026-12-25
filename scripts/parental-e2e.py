@@ -375,9 +375,12 @@ def switch(on):
     time.sleep(2)
 
 
-def choose(name, choice, chip):
+def choose(name, choice, chip, car=True):
+    """[car]: whether this app can also be "Only in the car". Messages, Camera and Car can't."""
     pick(name)
-    until("the three choices", lambda: "Only in the car" in titles())
+    until("the choices", lambda: {"Allowed", "Blocked"} <= set(titles()))
+    offered = [t for t in titles() if t in ("Allowed", "Blocked", "Only in the car")]
+    need(offered == ["Allowed", "Blocked", "Only in the car"][:3 if car else 2], f"{name} can be: {', '.join(offered)}")
     pick(choice)
     until(f"{name} is {chip}", lambda: badge(name) == chip)
     need(focused() == name, f"after the choice the ring is still on {name}")
@@ -651,8 +654,9 @@ def own_the_phone(slowly=False):
             need("no_install_apps" not in shell("dumpsys user"), "an admin that is not the owner can't lock installs yet")
 
 
-def prepare(names, store="app/build/outputs/apk/debug", slowly=False, old_store=False):
-    """The release list, the Store as device owner, and the given test apps, on a screen the phone's size."""
+def prepare(names, store="app/build/outputs/apk/debug", slowly=False, old_store=False, before=None):
+    """The release list, the Store as device owner, and the given test apps, on a screen the phone's size. [before] is
+    called while adb still works, before the Store owns the phone."""
     base.disposable_emulator()
     LIST.extend(r for r in json.loads((APPS / "releases.json").read_text())
                 if not r["tag_name"].startswith(("com.shomer.test.", STORE + "-", CAR + "-")))
@@ -668,6 +672,8 @@ def prepare(names, store="app/build/outputs/apk/debug", slowly=False, old_store=
     shell("wm size 240x320; wm density 160; settings put system screen_off_timeout 1800000")
     keyboards_off()
     publish(RADIO, "Radio", "2.0")
+    if before:
+        before()
 
     without_adb()
     own_the_phone(slowly or old_store)
@@ -880,7 +886,9 @@ def main():
         shot("11-how-it-works")
         key("BACK")
         until("the list", lambda: badge("Parental controls") == "Off")
-        need("Store" not in titles() and "Car" not in titles(), "the Store and Car are not offered for blocking")
+        names = names_down()
+        need("Store" not in names and "Car" in names, f"Car is offered for blocking, the Store is not: {names}")
+        go("Parental controls")
         choose("Games", "Blocked", "Blocked")
         choose("Maps", "Only in the car", "Car only")
         need(not hidden(GAMES) and not hidden(MAPS), "choices alone block nothing while the controls are off")

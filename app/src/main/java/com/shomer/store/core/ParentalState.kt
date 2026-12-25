@@ -18,7 +18,7 @@ internal data class ParentalState(
     fun changed(update: (ParentalState) -> ParentalState): ParentalState {
         val asked = update(this)
         val clean = asked.copy(blocked = asked.blocked.filterTo(HashSet(), ::canBlock),
-            car = asked.car.filterTo(HashSet(), ::canBlock) - asked.blocked, revision = revision)
+            car = asked.car.filterTo(HashSet(), ::canBeCarOnly) - asked.blocked, revision = revision)
         return if (clean == this) this else clean.copy(revision = if (revision == Long.MAX_VALUE) revision else revision + 1)
     }
 
@@ -26,12 +26,20 @@ internal data class ParentalState(
         /** The row Home 0.1.6 reads at content://com.shomer.store.parental/state. Its names and order are fixed. */
         val columns get() = arrayOf("enabled", "blocked_packages", "revision")
 
-        private val essential = setOf("com.shomer.store", "com.shomer.launcher", "com.shomer.settings",
-            "com.shomer.phone", "com.shomer.messages")
+        const val MESSAGES = "com.shomer.messages"
+        const val CAMERA = "com.shomer.camera"
+        const val CAR_APP = "com.shomer.aare"
+
+        /** Our own apps that can be blocked all the same. They have two choices, allowed and blocked. */
+        val ownBlockable = setOf(MESSAGES, CAMERA, CAR_APP)
+
+        private val essential = setOf("com.shomer.store", "com.shomer.launcher", "com.shomer.settings", "com.shomer.phone")
         private val name = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
 
         /** Home refuses the whole row for one name it can't read, so no other name is ever kept. */
         fun canBlock(pkg: String): Boolean = pkg.length <= 255 && pkg.matches(name) && pkg !in essential
+
+        fun canBeCarOnly(pkg: String): Boolean = canBlock(pkg) && pkg !in ownBlockable
 
         /** What Store 0.1.4 had (its preferences "ordinary_parental"): the same switch, list and number. */
         fun fromStore014(enabled: Boolean, blocked: Set<String>, revision: Long) =

@@ -16,7 +16,8 @@ import android.util.Log
  *
  * While the switch is on, a blocked app is hidden by Android itself (device owner): it is in no launcher and no
  * list, nothing can start it, and its notifications go; its data stays. An only-in-the-car app is blocked the
- * same way and let out for the Car app alone, for as long as that is showing it. Installs and updates are off,
+ * same way and let out for the Car app alone, for as long as that is showing it. Messages is held in another way,
+ * so that new texts are kept (see [MessagesBlock]). Installs and updates are off,
  * except required updates. While the switch is off nothing is blocked, and the choices are kept.
  *
  * [applied] remembers which apps were hidden here, so an app hidden by hand (or by the Guard) stays as it was.
@@ -41,6 +42,12 @@ object Parental {
     /** False until this process has looked over every app's uninstall lock once: an uninstall may have been cut off. */
     private var keptChecked = false
 
+    /** Messages is being changed right now, and Android refuses that for an app on the protected list. */
+    @Volatile private var moving = false
+
+    /** Only for [bringOver]. A sweep asks for the state while it holds its own lock, so it must not wait for a [reconcile]. */
+    private val first = Any()
+
     /** The car is showing an only-in-the-car app; if the Store went away now, that app would close. */
     @Synchronized
     fun carShowing(): Boolean = lifted.isNotEmpty()
@@ -60,17 +67,16 @@ object Parental {
         return ParentalState(all["on"] == true, names("blocked"), names("car"), revision.coerceAtLeast(0))
     }
 
-    @Synchronized
-    private fun bringOver(c: Context): ParentalState {
+    private fun bringOver(c: Context): ParentalState = synchronized(first) {
         kept(prefs(c).all)?.let { return it }
         val old = c.getSharedPreferences(OLD_FILE, Context.MODE_PRIVATE)
         // A test build of the full controls, never released, kept its choices here without a number.
-        val first = prefs(c).all.takeIf { p -> listOf("on", "blocked", "car").any(p::containsKey) }?.let { kept(it + ("revision" to 0L)) }
+        val had = prefs(c).all.takeIf { p -> listOf("on", "blocked", "car").any(p::containsKey) }?.let { kept(it + ("revision" to 0L)) }
             ?: ParentalState.fromStore014(old.getBoolean("enabled", false),
                 old.getStringSet("blocked", emptySet()).orEmpty(), old.getLong("revision", 0))
         // The old file stays, so when this could not be saved the next start brings it over again.
-        if (!write(c, first)) Log.w(TAG, "could not save what Store 0.1.4 had")
-        return first
+        if (!write(c, had)) Log.w(TAG, "could not save what Store 0.1.4 had")
+        had
     }
 
     private fun write(c: Context, s: ParentalState): Boolean = prefs(c).edit().putBoolean("on", s.on)
@@ -101,25 +107,67 @@ object Parental {
         else -> Choice.ALLOWED
     }
 
+    /** What a sweep must leave alone: our own apps that are hidden, and Messages while it is being changed. */
+    fun heldBack(c: Context): Set<String> {
+        val s = state(c)
+        val hidden = if (s.on) (ParentalState.ownBlockable - ParentalState.MESSAGES).filterTo(HashSet()) { it in s.recorded } else HashSet()
+        if (moving) hidden += ParentalState.MESSAGES
+        return hidden
+    }
+
+    /** The choices to offer for [pkg]: what it can have, and what it has now. */
+    fun offered(c: Context, pkg: String, now: Choice): List<Choice> = Choice.values().filter {
+        it == Choice.ALLOWED || it == now || blockable(c, pkg) && (it != Choice.CAR || ParentalState.canBeCarOnly(pkg))
+    }
+
     /** False when Android could not save it or would not hide / show an app. */
-    @Synchronized
     fun setOn(c: Context, on: Boolean): Boolean {
         if (on && !Policy(c).isDeviceOwner) return false
+        if (on && ParentalState.CAR_APP in recorded(c)) endCarSession(c)
+        return turn(c, on)
+    }
+
+    @Synchronized
+    private fun turn(c: Context, on: Boolean): Boolean {
         if (!change(c) { it.copy(on = on) }) return false
         // A running developer session ends here: with it on, installs would be open.
         if (on) runCatching { DevMode.reconcile(c) }.onFailure { Log.w(TAG, "developer session", it) }
         return reconcile(c)
     }
 
-    @Synchronized
     fun choose(c: Context, pkg: String, choice: Choice): Boolean {
         if (choice != Choice.ALLOWED && !blockable(c, pkg)) return false
+        if (choice == Choice.CAR && !ParentalState.canBeCarOnly(pkg)) return false
+        if (pkg == ParentalState.CAR_APP && choice != Choice.ALLOWED && isOn(c)) endCarSession(c)
+        return keep(c, pkg, choice)
+    }
+
+    /**
+     * The Car app is about to go. Hiding it kills it, and what it changed on the phone (night mode, the place from
+     * the car's GPS) would stay so: it is asked to end first. It tells the Store that its screen is gone while it does,
+     * so nothing here may hold the lock. An older Car app doesn't know the question, and a stuck one is not waited for.
+     */
+    private fun endCarSession(c: Context) {
+        val ask = Thread {
+            runCatching {
+                c.contentResolver.acquireUnstableContentProviderClient("com.shomer.aare.carapps")
+                    ?.use { it.call("end_session", null, null) }
+            }.onSuccess { Log.i(TAG, "the car session: ${it?.getBoolean("ended")}") }.onFailure { Log.w(TAG, "end the car session", it) }
+        }
+        ask.start()
+        ask.join(8_000)
+    }
+
+    @Synchronized
+    private fun keep(c: Context, pkg: String, choice: Choice): Boolean {
         val saved = change(c) {
             it.copy(blocked = if (choice == Choice.BLOCKED) it.blocked + pkg else it.blocked - pkg,
                 car = if (choice == Choice.CAR) it.car + pkg else it.car - pkg)
         }
         if (!saved) return false
         if (choice != Choice.CAR) lifted -= pkg
+        // Without the Car app nothing is shown in the car.
+        if (isBlocked(c, ParentalState.CAR_APP)) { dropToken(); lifted.clear() }
         return reconcile(c)
     }
 
@@ -130,9 +178,10 @@ object Parental {
     }
 
     /** What the phone can't do without, or what Android has to keep running, is never offered for blocking. */
-    fun blockable(c: Context, pkg: String): Boolean = ParentalState.canBlock(pkg) && !Config.isProtected(pkg, c.packageName) && pkg !in inUse(c)
+    fun blockable(c: Context, pkg: String): Boolean = ParentalState.canBlock(pkg) &&
+        (pkg in ParentalState.ownBlockable || !Config.isProtected(pkg, c.packageName) && pkg !in inUse(c))
 
-    /** The phone app, the messages app, the keyboard and the home screen in use now. */
+    /** The phone app, the messages app (ours can be blocked and still keep the texts, another one can't), the keyboard and the home screen in use now. */
     private fun inUse(c: Context): Set<String> = setOfNotNull(
         runCatching { c.getSystemService(TelecomManager::class.java)?.defaultDialerPackage }.getOrNull(),
         runCatching { Telephony.Sms.getDefaultSmsPackage(c) }.getOrNull(),
@@ -150,6 +199,39 @@ object Parental {
     private fun present(c: Context, pkg: String): Boolean =
         (Verifier.installedInfo(c, pkg)?.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_INSTALLED != 0
 
+    private fun isHeld(c: Context, policy: Policy, pkg: String) =
+        if (pkg == ParentalState.MESSAGES) MessagesBlock.isHeld(c) else policy.isHidden(pkg)
+
+    private fun hold(c: Context, policy: Policy, pkg: String): Boolean = when (pkg) {
+        ParentalState.MESSAGES -> moveMessages(c) { MessagesBlock.hold(c) }
+        in ParentalState.ownBlockable -> {
+            // It leaves the list that keeps our own apps in place, but still can't be uninstalled.
+            DevMode.reconcile(c)
+            runCatching { c.getSystemService(android.app.admin.DevicePolicyManager::class.java).setUninstallBlocked(policy.admin, pkg, true) }
+                .onFailure { Log.w(TAG, "keep $pkg", it) }
+            policy.setHidden(pkg, true)
+        }
+        else -> policy.setHidden(pkg, true)
+    }
+
+    private fun release(c: Context, policy: Policy, pkg: String): Boolean = when (pkg) {
+        ParentalState.MESSAGES -> !MessagesBlock.isTouched(c) || moveMessages(c) { MessagesBlock.release(c) }
+        in ParentalState.ownBlockable -> (!policy.isHidden(pkg) || policy.setHidden(pkg, false)).also { DevMode.reconcile(c) }
+        else -> !policy.isHidden(pkg) || policy.setHidden(pkg, false)
+    }
+
+    /** Off the protected list for a moment, and back on it. Every sweep in between leaves it off too. */
+    private fun moveMessages(c: Context, work: () -> Boolean): Boolean {
+        moving = true
+        try {
+            DevMode.reconcile(c)
+            return work()
+        } finally {
+            moving = false
+            DevMode.reconcile(c)
+        }
+    }
+
     /**
      * Puts the phone in the state the choices ask for. Runs at every start, on boot, every sweep, after every
      * package change and after every install; doing it again changes nothing.
@@ -163,15 +245,16 @@ object Parental {
         val want = if (on) recorded(c).filterTo(HashSet()) { it !in lifted && blockable(c, it) } else emptySet()
         var ok = true
 
-        val hide = want.filter { present(c, it) && !policy.isHidden(it) }
+        val hide = want.filter { present(c, it) && !isHeld(c, policy, it) }
         // Written first: an app is never hidden without a record that it was done here.
         if (hide.isNotEmpty()) ok = prefs(c).edit().putStringSet("applied", applied + hide).commit()
-        if (ok) for (pkg in hide) if (!policy.setHidden(pkg, true)) { ok = false; Log.w(TAG, "could not block $pkg") }
+        if (ok) for (pkg in hide) if (!hold(c, policy, pkg)) { ok = false; Log.w(TAG, "could not block $pkg") }
 
-        val show = applied - want
-        val done = show.filter { !present(c, it) || !policy.isHidden(it) || policy.setHidden(it, false) }
+        // Messages is looked at in any case: left half blocked, it would be of no use to anybody.
+        val show = (applied + ParentalState.MESSAGES) - want
+        val done = show.filter { !present(c, it) || release(c, policy, it) }
         if (done.size < show.size) { ok = false; Log.w(TAG, "could not unblock ${show - done.toSet()}") }
-        if (done.isNotEmpty()) ok = prefs(c).edit().putStringSet("applied", set(c, "applied") - done.toSet()).commit() && ok
+        if (done.any { it in applied }) ok = prefs(c).edit().putStringSet("applied", set(c, "applied") - done.toSet()).commit() && ok
 
         keepInstalled(c, on)
         return ok

@@ -11,9 +11,18 @@ object Config {
     val indexPubKey: String get() = BuildConfig.INDEX_PUBKEY.trim()
     val useIndex: Boolean get() = indexPubKey.isNotEmpty()
 
-    val protectedPackages: Set<String> by lazy {
+    private val ours: Set<String> by lazy {
         BuildConfig.PROTECTED_PACKAGES.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
     }
+
+    /** Which of our own apps parental controls hold back right now (set when the Store starts). */
+    @Volatile var heldBack: () -> Set<String> = { emptySet() }
+
+    /**
+     * The apps every sweep brings back (unhidden, enabled, no force stop). Our own apps, without the ones a parent
+     * has blocked: Android refuses to hide an app on this list, and a sweep would show it again.
+     */
+    val protectedPackages: Set<String> get() = ours - heldBack()
 
     @Volatile private var certCache: String? = null
 
@@ -35,7 +44,8 @@ object Config {
         return sha256Hex(signers[0].toByteArray())
     }
 
-    fun isProtected(pkg: String, self: String): Boolean = pkg == self || pkg in protectedPackages
+    /** One of our own, blocked or not: nobody is offered Uninstall, Disable, Force stop or Clear data for it. */
+    fun isProtected(pkg: String, self: String): Boolean = pkg == self || pkg in ours
 
     fun sha256Hex(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
