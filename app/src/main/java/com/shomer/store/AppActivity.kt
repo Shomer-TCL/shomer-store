@@ -29,6 +29,7 @@ import com.shomer.store.ui.ListScreen
 import com.shomer.store.ui.Row
 import com.shomer.store.ui.Ui
 import com.shomer.store.ui.classifyAppDetail
+import com.shomer.store.ui.placeAfter
 import java.io.File
 
 /** One app: icon and name on top, one main action, what's new, then the facts. Everything else is under Options. */
@@ -139,7 +140,9 @@ class AppActivity : ListScreen() {
         val rows = mutableListOf<Row>()
         actions.primary(e)?.let { rows += Row(it.label, kind = Row.Kind.BUTTON, onClick = it.run) }
         actions.whyOff(e)?.let { rows += Row(if (e.installed) "Update is off" else "Install is off", it, kind = Row.Kind.TEXT) }
-        showRows(rows + facts)
+        val at = focusedPosition()
+        val all = rows + facts
+        showRows(all, placeAfter(adapter.rowAt(at), at, all))
     }
 
     /** Install progress under the app's name. */
