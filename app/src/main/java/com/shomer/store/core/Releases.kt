@@ -1,6 +1,7 @@
 package com.shomer.store.core
 
 import android.util.Base64
+import com.shomer.store.BuildConfig
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -49,7 +50,7 @@ object Releases {
         val out = mutableListOf<Release>()
         var page = 1
         while (page <= 20) {
-            val url = "https://api.github.com/repos/${Config.releasesRepo}/releases?per_page=100&page=$page"
+            val url = "${BuildConfig.API_BASE}/repos/${Config.releasesRepo}/releases?per_page=100&page=$page"
             val arr = JSONArray(Http.text(url, "application/vnd.github+json"))
             if (arr.length() == 0) break
             for (i in 0 until arr.length()) {
@@ -75,6 +76,7 @@ object Releases {
                     size = apk.optLong("size"),
                     tag = tag,
                     title = title,
+                    body = if (r.isNull("body")) "" else r.optString("body"),
                 )
             }
             if (arr.length() < 100) break

@@ -1,37 +1,93 @@
 package com.shomer.store
 
 import android.app.usage.StorageStatsManager
+import android.content.Intent
 import android.os.Bundle
 import android.os.Process
 import android.os.storage.StorageManager
+import android.text.TextUtils
 import android.text.format.Formatter
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
 import com.shomer.store.core.Catalog
 import com.shomer.store.core.Config
 import com.shomer.store.core.Entry
+import com.shomer.store.core.Parental
 import com.shomer.store.core.Policy
+import com.shomer.store.core.ReleaseNotes
 import com.shomer.store.core.Verifier
 import com.shomer.store.ui.AppActions
 import com.shomer.store.ui.AppDetailLoad
-import com.shomer.store.ui.classifyAppDetail
 import com.shomer.store.ui.Bg
+import com.shomer.store.ui.ListDialog
 import com.shomer.store.ui.ListScreen
 import com.shomer.store.ui.Row
+import com.shomer.store.ui.Ui
+import com.shomer.store.ui.classifyAppDetail
 import java.io.File
 
-/** One app: its details first, then every action it allows. */
+/** One app: icon and name on top, one main action, what's new, then the facts. Everything else is under Options. */
 class AppActivity : ListScreen() {
 
     private lateinit var pkg: String
     private lateinit var actions: AppActions
+    private lateinit var icon: ImageView
+    private lateinit var line: TextView
+    private lateinit var chip: TextView
+    private lateinit var bar: ProgressBar
     private var loadGeneration = 0L
-    private var installProgress: Pair<Int, String?>? = null
+    private var entry: Entry? = null
+    private var version = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pkg = intent.getStringExtra("pkg") ?: run { finish(); return }
-        actions = AppActions(this, onProgress = { _, p, line -> showProgress(p, line) }) { load() }
-        footer.text = ""
-        footerHint.text = "OK: do it"
+        actions = AppActions(this, onProgress = { of, p, text -> if (of == pkg) showProgress(p, text) }) { load() }
+        buildTop()
+        soft.set("", "", "")
+        showRows(listOf(Row("One moment…", kind = Row.Kind.NOTICE)), 0)
+    }
+
+    /** Asked for again while it is in front (Settings, or a second press): the same page, not one more on top. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val asked = intent.getStringExtra("pkg") ?: return
+        if (!::pkg.isInitialized || asked == pkg) return
+        setIntent(intent)
+        pkg = asked
+        showProgress(null, null)
+        icon.setImageDrawable(null)
+        nothing(Row("One moment…", kind = Row.Kind.NOTICE))  // onResume, which follows, loads it
+    }
+
+    private fun buildTop() {
+        val d = { v: Float -> Ui.dp(this, v) }
+        val hero = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(d(12f), d(8f), d(12f), d(5f))
+        }
+        icon = ImageView(this)
+        hero.addView(icon, LinearLayout.LayoutParams(d(44f), d(44f)).apply { marginEnd = d(10f) })
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        header.setPadding(0, 0, 0, d(2f))
+        (header.parent as ViewGroup).removeView(header)
+        line = Ui.text(this, 12f, R.color.dim).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
+        texts.addView(header)
+        texts.addView(line)
+        hero.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        chip = Ui.text(this, 11f, R.color.fg, bold = true).apply { setPadding(d(7f), d(2f), d(7f), d(3f)); visibility = View.GONE }
+        hero.addView(chip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            .apply { marginStart = d(6f) })
+        bar = Ui.bar(this).apply { id = R.id.row_progress; visibility = View.INVISIBLE }
+        top.addView(hero)
+        top.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, d(4f))
+            .apply { marginStart = d(12f); marginEnd = d(12f) })
+        top.visibility = View.VISIBLE
     }
 
     override fun onResume() {
@@ -41,72 +97,112 @@ class AppActivity : ListScreen() {
 
     private fun load() {
         val generation = ++loadGeneration
-        Bg.run(this, { Catalog.entry(this, pkg)?.let { it to info(it) } }) { res ->
+        Bg.run(this, {
+            if (Parental.isBlocked(this, pkg)) null else Catalog.entry(this, pkg)?.let { it to info(it) }
+        }) { res ->
             if (generation != loadGeneration) return@run
             when (val details = classifyAppDetail(res)) {
-                AppDetailLoad.Missing -> {
-                    header.text = pkg
-                    showRows(listOf(Row("Not installed and not in the releases")), 0)
-                }
-                AppDetailLoad.Failed -> {
-                    header.text = pkg
-                    showRows(
-                        listOf(Row("Could not load app details", "OK to retry", onClick = ::retryLoad)),
-                        0,
-                    )
-                }
-                is AppDetailLoad.Found -> {
-                    val (e, infoRows) = details.value
-                    header.text = e.label
-                    showRows(infoRows.mapIndexed { index, row ->
-                        if (index == 0) withInstallProgress(row) else row
-                    } + actions.rows(e))
-                }
+                AppDetailLoad.Missing -> nothing(
+                    if (Parental.isBlocked(this, pkg)) Row("Blocked by parental controls", kind = Row.Kind.NOTICE)
+                    else Row("This app isn't here", "It is not on the phone and not in the Store.", kind = Row.Kind.NOTICE))
+                AppDetailLoad.Failed -> nothing(
+                    Row("Could not load this app", "Something went wrong on the phone.", kind = Row.Kind.NOTICE, onClick = ::load))
+                is AppDetailLoad.Found -> show(details.value.first, details.value.second)
             }
         }
     }
 
-    private fun retryLoad() {
-        showRows(listOf(Row("Loading app details…")), 0)
-        load()
+    private fun nothing(row: Row) {
+        entry = null
+        header.text = "Store"
+        line.text = ""
+        chip.visibility = View.GONE
+        showRows(listOf(row), 0)
+        soft.set("", "", if (row.onClick != null) "Try again" else "")
     }
 
-    /** Install progress on the app's card at the top. */
-    private fun showProgress(progress: Int?, line: String?) {
-        installProgress = progress?.let { it to line }
-        val top = adapter.rowAt(0) ?: return
-        if (top.subtitle != pkg && top.progress == null) return
-        adapter.update(0, withInstallProgress(top))
+    private fun show(e: Entry, facts: List<Row>) {
+        entry = e
+        header.text = e.label
+        icon.setImageDrawable(e.icon)
+        version = when {
+            e.hasUpdate -> "${e.installedVersion} → ${e.latestVersion}"
+            e.installed -> e.installedVersion.orEmpty()
+            else -> e.latestVersion.orEmpty()
+        }
+        val download = e.releases?.latest?.takeIf { e.hasUpdate || !e.installed }?.let { actions.sizeLine(it) }
+        if (download != null) version += "\n$download to download"
+        if (bar.visibility != View.VISIBLE) line.text = version
+        Ui.styleChip(chip, actions.badge(e))
+        chip.visibility = View.VISIBLE
+
+        val rows = mutableListOf<Row>()
+        actions.primary(e)?.let { rows += Row(it.label, kind = Row.Kind.BUTTON, onClick = it.run) }
+        actions.whyOff(e)?.let { rows += Row(if (e.installed) "Update is off" else "Install is off", it, kind = Row.Kind.TEXT) }
+        showRows(rows + facts)
     }
 
-    private fun withInstallProgress(row: Row): Row {
-        val active = installProgress
-        return if (active == null) row.copy(subtitle = pkg, progress = null)
-        else row.copy(subtitle = active.second, progress = active.first)
+    /** Install progress under the app's name. */
+    private fun showProgress(progress: Int?, text: String?) {
+        bar.visibility = if (progress == null) View.INVISIBLE else View.VISIBLE
+        bar.isIndeterminate = progress == -1
+        if (progress != null && progress >= 0) bar.progress = progress
+        line.text = text ?: version
     }
 
-    /** Detail lines (run off the main thread: sizes take a moment). */
+    override fun onRowFocused(position: Int) {
+        val e = entry ?: return
+        val row = adapter.rowAt(position)
+        soft.set("Options", when {
+            row?.onClick == null -> ""
+            row.kind == Row.Kind.TEXT -> "Read"
+            else -> "Select"
+        }, actions.primary(e)?.label ?: "")
+    }
+
+    override fun onMain() {
+        val e = entry ?: return super.onMain()
+        actions.primary(e)?.run?.invoke()
+    }
+
+    override fun onMenu() {
+        val e = entry ?: return
+        ListDialog(this, "Options", actions.rows(e)).show()
+    }
+
+    /** What's new and the facts (run off the main thread: sizes take a moment). */
     private fun info(e: Entry): List<Row> {
         val rows = mutableListOf<Row>()
-        rows += Row(e.label, e.packageName, e.icon)
+        e.releases?.let { r ->
+            val changes = ReleaseNotes.parse(r.latest.body).changes
+            if (changes.isNotEmpty()) rows += reading("What's new in ${r.latest.versionName}", changes)
+            val about = r.releases.firstNotNullOfOrNull { ReleaseNotes.parse(it.body).about.ifEmpty { null } }
+            if (about != null) rows += reading("About", listOf(about))
+        }
+        if (e.state?.romUpdate == true) {
+            rows += Row("${e.latestVersion} is out", "This app is built into the phone; the new version comes with the next system update.", kind = Row.Kind.TEXT)
+        }
         if (e.installed) {
-            val pi = Verifier.installedInfo(this, pkg)
-            rows += Row("Installed", "${e.installedVersion} (${pi?.longVersionCode ?: "?"})")
-            sizeOf(pkg)?.let { rows += Row("Size", it) }
+            sizeOf(pkg)?.let { rows += Row("Space used", it, kind = Row.Kind.TEXT) }
             val policy = Policy(this)
             val flags = mutableListOf<String>()
-            if (e.system) flags += "System app"
+            if (e.system) flags += "Built into the phone"
             if (Config.isProtected(pkg, packageName)) flags += "Protected"
             if (policy.isHidden(pkg)) flags += "Hidden"
-            if (!policy.isEnabled(pkg)) flags += "Disabled"
+            if (!policy.isEnabled(pkg)) flags += "Turned off"
             if (!e.system && !Verifier.installedAllowed(this, pkg)) flags += "Wrong key"
-            if (flags.isNotEmpty()) rows += Row("Status", flags.joinToString(", "))
+            if (flags.isNotEmpty()) rows += Row("Status", flags.joinToString(", "), kind = Row.Kind.TEXT)
         }
-        e.releases?.let { r ->
-            val newest = r.latest
-            rows += Row("Latest release", newest.versionName + if (newest.force) " (required)" else "")
-        }
+        rows += Row("Package", pkg, kind = Row.Kind.TEXT)
         return rows
+    }
+
+    /** A few lines on the page; OK opens all of it. */
+    private fun reading(title: String, parts: List<String>): Row {
+        val text = if (parts.size == 1) parts[0] else parts.joinToString("\n") { "• $it" }
+        return Row(title, text, kind = Row.Kind.TEXT, onClick = {
+            ListDialog(this, title, parts.map { Row("", it, kind = Row.Kind.TEXT) }).show()
+        })
     }
 
     private fun sizeOf(pkg: String): String? {
@@ -116,12 +212,11 @@ class AppActivity : ListScreen() {
             // Android already includes cache in dataBytes. Show three disjoint components.
             val cache = s.cacheBytes.coerceIn(0L, s.dataBytes)
             val data = s.dataBytes - cache
-            val total = s.appBytes + s.dataBytes
-            return "${fmt(total)} (app ${fmt(s.appBytes)}, data ${fmt(data)}, cache ${fmt(cache)})"
+            return "${fmt(s.appBytes + s.dataBytes)} (app ${fmt(s.appBytes)}, data ${fmt(data)}, cache ${fmt(cache)})"
         } catch (e: Exception) {
             // Without PACKAGE_USAGE_STATS only the APK size is known.
             val path = Verifier.installedInfo(this, pkg)?.applicationInfo?.sourceDir ?: return null
-            return "${fmt(File(path).length())} (APK)"
+            return "${fmt(File(path).length())} (app only)"
         }
     }
 

@@ -20,8 +20,15 @@ class PermissionsActivity : ListScreen() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pkg = intent.getStringExtra("pkg") ?: run { finish(); return }
-        footer.text = ""; footerHint.text = "OK: grant / revoke"
+        soft.set("Back", "", "")
         load()
+    }
+
+    override fun onMenu() = finish()
+
+    override fun onRowFocused(position: Int) {
+        val row = adapter.rowAt(position)
+        soft.set("Back", "", if (row?.onClick == null) "" else if (row.badge == "On") "Revoke" else if (row.badge == "Off") "Allow" else "Try again")
     }
 
     private fun load() {

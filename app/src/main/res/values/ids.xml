@@ -5,4 +5,12 @@
     <item name="row_subtitle" type="id" />
     <item name="row_badge" type="id" />
     <item name="row_progress" type="id" />
+    <item name="soft_left" type="id" />
+    <item name="soft_ok" type="id" />
+    <item name="soft_right" type="id" />
+    <item name="screen_title" type="id" />
+    <item name="screen_status" type="id" />
+    <item name="password_field" type="id" />
+    <item name="password_note" type="id" />
+    <item name="password_keys" type="id" />
 </resources>

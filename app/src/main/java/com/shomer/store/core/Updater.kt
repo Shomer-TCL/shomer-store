@@ -52,17 +52,24 @@ object Updater {
         return State(apps, name, code, newer, isRomOnly(pi.applicationInfo?.flags ?: 0))
     }
 
-    /** Public UI/local entry points never carry automatic required-update authority. */
-    fun manualInstallsAllowed(context: Context): Boolean = OrdinaryInstallAdmission.manualAllowed(
-        runCatching { OrdinaryParentalState.read(context) }.getOrNull()
-    )
+    /** Install from a file, and anything else picked by hand, needs parental controls to be off. */
+    fun manualInstallsAllowed(context: Context): Boolean =
+        InstallAdmission.manualAllowed(runCatching { Parental.isOn(context) }.getOrNull())
 
-    private fun denied() = Installer.Outcome(false, "Installs and updates are disabled by parental controls")
+    /** The one update parental controls let through: the newest release of an app that has a required one waiting. */
+    fun isRequired(context: Context, release: Release): Boolean = runCatching {
+        Catalog.releases.firstOrNull { it.packageName == release.packageName }
+            ?.let { InstallAdmission.requiredLatest(state(context, it), release) } == true
+    }.getOrDefault(false)
+
+    fun mayInstall(context: Context, release: Release): Boolean = manualInstallsAllowed(context) || isRequired(context, release)
+
+    private fun denied(): Nothing = throw Verifier.Rejected(Parental.INSTALLS_OFF)
     private fun noLongerRequired() = Installer.Outcome(false, "The required update is no longer applicable")
 
     /** Downloads, verifies and installs one manually selected release. */
     fun installRelease(context: Context, release: Release, onProgress: ((Long) -> Unit)? = null): Installer.Outcome =
-        installCatalog(context, release, onProgress, { manualInstallsAllowed(context) }, ::denied)
+        installCatalog(context, release, onProgress, { mayInstall(context, release) }, { denied() })
 
     /** This private route is used only with the fresh catalog fetched by runForced.
      * Recheck the actual installed version both before download and just before admission.
@@ -70,37 +77,41 @@ object Updater {
      */
     private fun installRequired(context: Context, apps: AppReleases): Installer.Outcome {
         val release = apps.latest
-        val allowed = { runCatching { OrdinaryInstallAdmission.requiredLatest(state(context, apps), release) }.getOrDefault(false) }
+        val allowed = { runCatching { InstallAdmission.requiredLatest(state(context, apps), release) }.getOrDefault(false) }
         return installCatalog(context, release, null, allowed, ::noLongerRequired)
     }
 
     private fun installCatalog(context: Context, release: Release, onProgress: ((Long) -> Unit)?,
         allowed: () -> Boolean, onDenied: () -> Installer.Outcome): Installer.Outcome =
-        OrdinaryInstallAdmission.ifAllowed(allowed, onDenied) {
+        InstallAdmission.ifAllowed(allowed, onDenied) {
             withInstallAdmission(release.packageName) {
-                OrdinaryInstallAdmission.ifAllowed(allowed, onDenied) {
+                InstallAdmission.ifAllowed(allowed, onDenied) {
                     withStagedApk(File(context.cacheDir, "dl")) { apk ->
                         val sha = Http.download(release.apkUrl, apk, onProgress)
                         val checked = Verifier.check(context, apk, release.packageName, release.sha256, sha)
                         // Admission boundary: an already admitted PackageInstaller session is not canceled.
-                        OrdinaryInstallAdmission.ifAllowed(allowed, onDenied) {
-                            Installer.install(context, apk, checked.packageName)
+                        InstallAdmission.ifAllowed(allowed, onDenied) {
+                            installThenBlock(context, apk, checked.packageName)
                         }
                     }
                 }
             }
         }
 
+    /** An update never lets a blocked app out. */
+    private fun installThenBlock(context: Context, apk: File, pkg: String): Installer.Outcome =
+        try { Installer.install(context, apk, pkg) } finally { runCatching { Parental.reconcile(context) } }
+
     fun installLocal(context: Context, file: File): Installer.Outcome {
         val allowed = { manualInstallsAllowed(context) }
         // Copy first so the checked bytes are exactly the installed bytes.
-        return OrdinaryInstallAdmission.ifAllowed(allowed, ::denied) {
+        return InstallAdmission.ifAllowed(allowed, { denied() }) {
             withStagedApk(File(context.cacheDir, "local")) { apk ->
                 file.inputStream().use { i -> apk.outputStream().use { o -> i.copyTo(o) } }
                 val checked = Verifier.check(context, apk)
                 withInstallAdmission(checked.packageName) {
-                    OrdinaryInstallAdmission.ifAllowed(allowed, ::denied) {
-                        Installer.install(context, apk, checked.packageName)
+                    InstallAdmission.ifAllowed(allowed, { denied() }) {
+                        installThenBlock(context, apk, checked.packageName)
                     }
                 }
             }

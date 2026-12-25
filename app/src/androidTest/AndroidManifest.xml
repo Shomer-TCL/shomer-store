@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
-        <activity android:name="com.shomer.store.OrdinaryProbeActivity" android:exported="true" android:label="Ordinary test fixture">
+        <activity android:name="com.shomer.store.ProbeActivity" android:exported="true" android:label="Test fixture">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

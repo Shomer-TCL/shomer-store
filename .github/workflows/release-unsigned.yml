@@ -8,10 +8,10 @@ on:
     inputs:
       tag:
         description: Tag the release will get when it is published
-        default: 'v0.1.0'
+        default: 'v0.1.5'
       title:
         description: Release title
-        default: '0.1.0'
+        default: '0.1.5'
 
 permissions:
   contents: write
@@ -42,7 +42,7 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 7 -dname 'CN=Ephemeral Android CI'
       - name: Build the release APK
         run: |
-          ./gradlew --no-daemon :app:assembleRelease
+          bash .github/scripts/gradle-retry.sh --no-daemon :app:assembleRelease
       - name: Attach the APK to a draft release
         shell: bash
         env:

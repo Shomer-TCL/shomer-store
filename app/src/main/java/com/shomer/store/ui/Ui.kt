@@ -9,15 +9,15 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import com.shomer.store.R
 
-/** Shared look: 8dp spacing scale, rounded cards, pill chips, thin accent progress bars. */
+/** The shared Shomer look: rounded cards, a blue ring on the focused one, small tinted chips, thin progress bars. */
 object Ui {
     fun dp(c: Context, v: Float): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, c.resources.displayMetrics).toInt()
 
-    fun card(c: Context, focused: Boolean, radiusDp: Float = 12f): GradientDrawable =
+    fun card(c: Context, focused: Boolean, fill: Int = R.color.surface): GradientDrawable =
         GradientDrawable().apply {
-            cornerRadius = dp(c, radiusDp).toFloat()
-            setColor(c.getColor(if (focused) R.color.surface_focus else R.color.surface))
+            cornerRadius = dp(c, 8f).toFloat()
+            setColor(c.getColor(if (focused) R.color.surface_focus else fill))
             if (focused) setStroke(dp(c, 2f), c.getColor(R.color.accent))
         }
 
@@ -28,19 +28,20 @@ object Ui {
             if (stroke != null) setStroke(dp(c, 1f), stroke)
         }
 
-    /** Chip fill and text colour for a status word. */
-    fun chipColors(c: Context, word: String): Pair<Int, Int> = when (word.lowercase()) {
-        "required" -> c.getColor(R.color.warn) to c.getColor(R.color.bg)
-        "update" -> c.getColor(R.color.accent) to c.getColor(R.color.accent_fg)
-        "new", "get" -> c.getColor(R.color.ok) to c.getColor(R.color.bg)
-        else -> c.getColor(R.color.chip) to c.getColor(R.color.dim)
+    /** The colour of a status word. */
+    fun chipColor(word: String): Int = when (word.lowercase()) {
+        "required" -> R.color.warn
+        "update", "car only" -> R.color.accent
+        "new", "on" -> R.color.ok
+        "blocked" -> R.color.bad
+        else -> R.color.dim
     }
 
     fun styleChip(t: TextView, word: String) {
-        val (fill, fg) = chipColors(t.context, word)
+        val colour = t.context.getColor(chipColor(word))
         t.text = word
-        t.background = pill(t.context, fill)
-        t.setTextColor(fg)
+        t.background = pill(t.context, (colour and 0x00FFFFFF) or 0x2E000000)
+        t.setTextColor(colour)
     }
 
     fun text(c: Context, sp: Float, color: Int, bold: Boolean = false) = TextView(c).apply {

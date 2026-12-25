@@ -16,11 +16,14 @@ import com.shomer.store.dpad.OkHoldTracker
 
 /**
  * Rows built in code as rounded cards (no touch UI). The focused card paints its own
- * state: accent outline, lighter fill, a slight lift (scale). OK clicks on key-up and a
- * held OK runs the row's hold action. [compact] is for dialogs (smaller cards, no icons gap).
+ * state: a blue ring and a lighter fill. OK clicks on key-up and a held OK runs the row's
+ * hold action. [compact] is for dialogs (smaller cards). [onFocused] gets the focused position.
  */
-class RowAdapter(private val context: Context, private val compact: Boolean = false) :
-    RecyclerView.Adapter<RowAdapter.Holder>() {
+class RowAdapter(
+    private val context: Context,
+    private val compact: Boolean = false,
+    private val onFocused: ((Int) -> Unit)? = null,
+) : RecyclerView.Adapter<RowAdapter.Holder>() {
 
     private var rows: List<Row> = emptyList()
 
@@ -41,7 +44,9 @@ class RowAdapter(private val context: Context, private val compact: Boolean = fa
 
     override fun getItemCount(): Int = rows.size
 
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder = Holder(build())
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder = Holder(build(Row.Kind.values()[viewType]), Row.Kind.values()[viewType])
+
+    override fun getItemViewType(position: Int): Int = rows[position].kind.ordinal
 
     override fun onBindViewHolder(holder: Holder, position: Int, payloads: MutableList<Any>) {
         if (payloads.isNotEmpty()) {
@@ -74,11 +79,12 @@ class RowAdapter(private val context: Context, private val compact: Boolean = fa
                 onHold = current.onHold?.let { hold -> { hold(); true } },
             )
         }
-        paint(holder, holder.itemView.isFocused, animate = false)
+        paint(holder, holder.itemView.isFocused)
     }
 
     private fun bindText(holder: Holder, row: Row) {
         holder.title.text = row.title
+        holder.title.visibility = if (row.title.isEmpty()) View.GONE else View.VISIBLE
         holder.subtitle.text = row.subtitle ?: ""
         holder.subtitle.visibility = if (row.subtitle.isNullOrEmpty()) View.GONE else View.VISIBLE
         if (row.badge.isNullOrEmpty()) {
@@ -97,15 +103,20 @@ class RowAdapter(private val context: Context, private val compact: Boolean = fa
         }
     }
 
-    private fun paint(holder: Holder, focused: Boolean, animate: Boolean = true) {
-        val v = holder.itemView
-        v.background = Ui.card(context, focused, if (compact) 10f else 12f)
-        holder.title.setTextColor(context.getColor(R.color.fg))
-        holder.subtitle.setTextColor(context.getColor(if (focused) R.color.fg else R.color.dim))
-        val scale = if (focused) 1.03f else 1f
-        if (animate) v.animate().scaleX(scale).scaleY(scale).setDuration(90).start()
-        else { v.scaleX = scale; v.scaleY = scale }
-        v.elevation = if (focused) Ui.dp(context, 4f).toFloat() else 0f
+    private fun paint(holder: Holder, focused: Boolean) {
+        val fill = when (holder.kind) {
+            Row.Kind.BUTTON -> R.color.accent
+            Row.Kind.NOTICE -> R.color.bg
+            else -> R.color.surface
+        }
+        holder.itemView.background = when {
+            holder.kind == Row.Kind.BUTTON && focused -> Ui.card(context, false, fill).apply {
+                setStroke(Ui.dp(context, 2f), context.getColor(R.color.fg))
+            }
+            // A message with nothing to do on OK is not a button, so it shows no ring.
+            holder.kind == Row.Kind.NOTICE && rows.getOrNull(holder.bindingAdapterPosition)?.onClick == null -> Ui.card(context, false, fill)
+            else -> Ui.card(context, focused, fill)
+        }
     }
 
     private class CardView(context: Context) : LinearLayout(context) {
@@ -122,47 +133,64 @@ class RowAdapter(private val context: Context, private val compact: Boolean = fa
         }
     }
 
-    private fun build(): View {
+    private fun build(kind: Row.Kind): View {
         val d = { v: Float -> Ui.dp(context, v) }
+        val centred = kind == Row.Kind.NOTICE || kind == Row.Kind.BUTTON
         val root = CardView(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                .apply { setMargins(d(8f), d(3f), d(8f), d(3f)) }
-            minimumHeight = d(if (compact) 36f else 52f)
+                .apply { setMargins(d(8f), d(2f), d(8f), d(2f)) }
+            minimumHeight = d(when {
+                kind == Row.Kind.NOTICE -> 150f
+                compact || centred -> 38f
+                kind == Row.Kind.TEXT -> 0f
+                else -> 50f
+            })
             setPadding(d(8f), d(6f), d(8f), d(6f))
             isFocusable = true
             isFocusableInTouchMode = true
         }
         val icon = ImageView(context).apply {
             id = R.id.row_icon
-            val s = d(if (compact) 28f else 40f)
-            layoutParams = LinearLayout.LayoutParams(s, s).apply { marginEnd = d(8f) }
+            val s = d(if (compact) 26f else 36f)
+            layoutParams = LinearLayout.LayoutParams(s, s).apply { marginEnd = d(9f) }
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
         val texts = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val title = Ui.text(context, if (compact) 15f else 16f, R.color.fg, bold = true).apply {
+        val title = when (kind) {
+            Row.Kind.TEXT -> Ui.text(context, 12f, R.color.dim, bold = true)
+            Row.Kind.BUTTON -> Ui.text(context, 15f, R.color.accent_fg, bold = true)
+            else -> Ui.text(context, 15f, R.color.fg, bold = true)
+        }.apply {
             id = R.id.row_title
-            maxLines = 2
+            maxLines = if (kind == Row.Kind.NORMAL && !compact) 1 else 3
             ellipsize = TextUtils.TruncateAt.END
+            if (centred) gravity = Gravity.CENTER
         }
-        val subtitle = Ui.text(context, 13f, R.color.dim).apply {
+        val subtitle = when (kind) {
+            Row.Kind.TEXT -> Ui.text(context, 13f, R.color.fg)
+            Row.Kind.BUTTON -> Ui.text(context, 12f, R.color.accent_fg)
+            else -> Ui.text(context, 12f, R.color.dim)
+        }.apply {
             id = R.id.row_subtitle
-            maxLines = 2
+            maxLines = when { kind == Row.Kind.TEXT -> 7; kind == Row.Kind.NOTICE -> 6; compact -> 4; else -> 2 }
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, d(2f), 0, 0)
+            setPadding(0, d(if (kind == Row.Kind.NORMAL) 2f else 4f), 0, 0)
+            if (kind == Row.Kind.TEXT || kind == Row.Kind.NOTICE) setLineSpacing(d(2f).toFloat(), 1f)
+            if (centred) gravity = Gravity.CENTER
         }
         val progress = Ui.bar(context).apply {
             id = R.id.row_progress
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, d(4f)).apply { topMargin = d(4f) }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, d(4f)).apply { topMargin = d(5f) }
             visibility = View.GONE
         }
         val badge = Ui.text(context, 11f, R.color.fg, bold = true).apply {
             id = R.id.row_badge
-            setPadding(d(8f), d(2f), d(8f), d(3f))
+            setPadding(d(7f), d(2f), d(7f), d(3f))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 .apply { marginStart = d(6f) }
         }
@@ -175,7 +203,7 @@ class RowAdapter(private val context: Context, private val compact: Boolean = fa
         return root
     }
 
-    inner class Holder(view: View) : RecyclerView.ViewHolder(view) {
+    inner class Holder(view: View, val kind: Row.Kind) : RecyclerView.ViewHolder(view) {
         val ok = OkHoldTracker()
         val icon: ImageView = view.findViewById(R.id.row_icon)
         val title: TextView = view.findViewById(R.id.row_title)
@@ -188,6 +216,7 @@ class RowAdapter(private val context: Context, private val compact: Boolean = fa
             view.setOnFocusChangeListener { _, has ->
                 if (!has) ok.cancel()
                 paint(this, has)
+                if (has && bindingAdapterPosition >= 0) onFocused?.invoke(bindingAdapterPosition)
             }
         }
     }

@@ -1,0 +1,238 @@
+package com.shomer.store.core
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.os.IBinder
+import android.provider.Settings
+import android.provider.Telephony
+import android.telecom.TelecomManager
+import android.net.Uri
+import android.util.Log
+
+/**
+ * Parental controls. One switch, and one choice for each app: allowed, blocked, or only in the car.
+ *
+ * While the switch is on, a blocked app is hidden by Android itself (device owner): it is in no launcher and no
+ * list, nothing can start it, and its notifications go; its data stays. An only-in-the-car app is blocked the
+ * same way and let out for the Car app alone, for as long as that is showing it. Installs and updates are off,
+ * except required updates. While the switch is off nothing is blocked, and the choices are kept.
+ *
+ * [applied] remembers which apps were hidden here, so an app hidden by hand (or by the Guard) stays as it was.
+ */
+object Parental {
+    private const val TAG = "ShomerParental"
+    private const val FILE = "parental"
+    /** Where Store 0.1.4 kept its switch and list. */
+    private const val OLD_FILE = "ordinary_parental"
+    val STATE: Uri get() = Uri.parse("content://com.shomer.store.parental/state")
+    const val INSTALLS_OFF = "Parental controls are on, so installs and updates are off. Required updates still come by themselves."
+
+    enum class Choice(val label: String, val chip: String) {
+        ALLOWED("Allowed", "Allowed"), BLOCKED("Blocked", "Blocked"), CAR("Only in the car", "Car only")
+    }
+
+    /** Let out for the car right now, and the Car app's own token for it. Never saved: a restart blocks them again. */
+    private val lifted = mutableSetOf<String>()
+    private var carToken: IBinder? = null
+    private var carDeath: IBinder.DeathRecipient? = null
+
+    private fun prefs(c: Context) = c.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+    private fun set(c: Context, key: String): Set<String> = prefs(c).getStringSet(key, emptySet()).orEmpty().toSet()
+
+    /**
+     * The switch and the choices, all from one moment. Never waits for [reconcile], so a screen can ask at any time.
+     * The first look after an update from Store 0.1.4 brings over what that one had.
+     */
+    internal fun state(c: Context): ParentalState = kept(prefs(c).all) ?: bringOver(c)
+
+    private fun kept(all: Map<String, *>): ParentalState? {
+        val revision = all["revision"] as? Long ?: return null
+        fun names(key: String) = (all[key] as? Set<*>).orEmpty().filterIsInstance<String>().filterTo(HashSet(), ParentalState::canBlock)
+        return ParentalState(all["on"] == true, names("blocked"), names("car"), revision.coerceAtLeast(0))
+    }
+
+    @Synchronized
+    private fun bringOver(c: Context): ParentalState {
+        kept(prefs(c).all)?.let { return it }
+        val old = c.getSharedPreferences(OLD_FILE, Context.MODE_PRIVATE)
+        // A test build of the full controls, never released, kept its choices here without a number.
+        val first = prefs(c).all.takeIf { p -> listOf("on", "blocked", "car").any(p::containsKey) }?.let { kept(it + ("revision" to 0L)) }
+            ?: ParentalState.fromStore014(old.getBoolean("enabled", false),
+                old.getStringSet("blocked", emptySet()).orEmpty(), old.getLong("revision", 0))
+        // The old file stays, so when this could not be saved the next start brings it over again.
+        if (!write(c, first)) Log.w(TAG, "could not save what Store 0.1.4 had")
+        return first
+    }
+
+    private fun write(c: Context, s: ParentalState): Boolean = prefs(c).edit().putBoolean("on", s.on)
+        .putStringSet("blocked", s.blocked).putStringSet("car", s.car).putLong("revision", s.revision).commit()
+
+    /** All of it or nothing; Home and the others are told at once. */
+    @Synchronized
+    internal fun change(c: Context, update: (ParentalState) -> ParentalState): Boolean {
+        val old = state(c)
+        val next = old.changed(update)
+        if (next == old) return true
+        if (!write(c, next)) { write(c, old); return false }
+        c.contentResolver.notifyChange(STATE, null)
+        return true
+    }
+
+    fun isOn(c: Context): Boolean = state(c).on
+    fun blocked(c: Context): Set<String> = state(c).blocked
+    fun carOnly(c: Context): Set<String> = state(c).car
+    fun recorded(c: Context): Set<String> = state(c).recorded
+
+    /** Blocked on the phone right now (only-in-the-car apps too). */
+    fun isBlocked(c: Context, pkg: String): Boolean = state(c).isBlocked(pkg)
+
+    fun choice(c: Context, pkg: String): Choice = when (pkg) {
+        in blocked(c) -> Choice.BLOCKED
+        in carOnly(c) -> Choice.CAR
+        else -> Choice.ALLOWED
+    }
+
+    /** False when Android could not save it or would not hide / show an app. */
+    @Synchronized
+    fun setOn(c: Context, on: Boolean): Boolean {
+        if (on && !Policy(c).isDeviceOwner) return false
+        if (!change(c) { it.copy(on = on) }) return false
+        // A running developer session ends here: with it on, installs would be open.
+        if (on) runCatching { DevMode.reconcile(c) }.onFailure { Log.w(TAG, "developer session", it) }
+        return reconcile(c)
+    }
+
+    @Synchronized
+    fun choose(c: Context, pkg: String, choice: Choice): Boolean {
+        if (choice != Choice.ALLOWED && !blockable(c, pkg)) return false
+        val saved = change(c) {
+            it.copy(blocked = if (choice == Choice.BLOCKED) it.blocked + pkg else it.blocked - pkg,
+                car = if (choice == Choice.CAR) it.car + pkg else it.car - pkg)
+        }
+        if (!saved) return false
+        if (choice != Choice.CAR) lifted -= pkg
+        return reconcile(c)
+    }
+
+    @Synchronized
+    fun allowAll(c: Context): Boolean {
+        lifted.clear()
+        return change(c) { it.copy(blocked = emptySet(), car = emptySet()) } && reconcile(c)
+    }
+
+    /** What the phone can't do without, or what Android has to keep running, is never offered for blocking. */
+    fun blockable(c: Context, pkg: String): Boolean = ParentalState.canBlock(pkg) && !Config.isProtected(pkg, c.packageName) && pkg !in inUse(c)
+
+    /** The phone app, the messages app, the keyboard and the home screen in use now. */
+    private fun inUse(c: Context): Set<String> = setOfNotNull(
+        runCatching { c.getSystemService(TelecomManager::class.java)?.defaultDialerPackage }.getOrNull(),
+        runCatching { Telephony.Sms.getDefaultSmsPackage(c) }.getOrNull(),
+        Settings.Secure.getString(c.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)?.substringBefore('/'),
+        c.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)?.activityInfo?.packageName,
+    )
+
+    /** Every package with a place in the launcher, hidden and switched-off ones too. */
+    fun launchable(c: Context): Set<String> = c.packageManager.queryIntentActivities(
+        Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),
+        PackageManager.MATCH_UNINSTALLED_PACKAGES or PackageManager.MATCH_DISABLED_COMPONENTS,
+    ).mapTo(HashSet()) { it.activityInfo.packageName }
+
+    /** Android's own hidden mark says yes for an app that is not there at all, so look first. */
+    private fun present(c: Context, pkg: String): Boolean =
+        (Verifier.installedInfo(c, pkg)?.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_INSTALLED != 0
+
+    /**
+     * Puts the phone in the state the choices ask for. Runs at every start, on boot, every sweep, after every
+     * package change and after every install; doing it again changes nothing.
+     */
+    @Synchronized
+    fun reconcile(c: Context): Boolean {
+        val policy = Policy(c)
+        if (!policy.isDeviceOwner) return false
+        val on = isOn(c)
+        val applied = set(c, "applied")
+        val want = if (on) recorded(c).filterTo(HashSet()) { it !in lifted && blockable(c, it) } else emptySet()
+        var ok = true
+
+        val hide = want.filter { present(c, it) && !policy.isHidden(it) }
+        // Written first: an app is never hidden without a record that it was done here.
+        if (hide.isNotEmpty()) ok = prefs(c).edit().putStringSet("applied", applied + hide).commit()
+        if (ok) for (pkg in hide) if (!policy.setHidden(pkg, true)) { ok = false; Log.w(TAG, "could not block $pkg") }
+
+        val show = applied - want
+        val done = show.filter { !present(c, it) || !policy.isHidden(it) || policy.setHidden(it, false) }
+        if (done.size < show.size) { ok = false; Log.w(TAG, "could not unblock ${show - done.toSet()}") }
+        if (done.isNotEmpty()) ok = prefs(c).edit().putStringSet("applied", set(c, "applied") - done.toSet()).commit() && ok
+
+        keepInstalled(c, on)
+        return ok
+    }
+
+    /** While on, apps can't be uninstalled around the password (from Settings, or anything else). */
+    private fun keepInstalled(c: Context, on: Boolean) {
+        val dpm = c.getSystemService(android.app.admin.DevicePolicyManager::class.java)
+        val admin = Policy(c).admin
+        val before = set(c, "kept")
+        val now = if (!on) emptySet() else c.packageManager.getInstalledPackages(PackageManager.MATCH_UNINSTALLED_PACKAGES).filter {
+            val flags = it.applicationInfo?.flags ?: 0
+            flags and ApplicationInfo.FLAG_INSTALLED != 0 && flags and ApplicationInfo.FLAG_SYSTEM == 0 &&
+                !Config.isProtected(it.packageName, c.packageName) && Verifier.installedAllowed(c, it.packageName)
+        }.mapTo(HashSet()) { it.packageName }
+        if (now == before) return
+        if (!prefs(c).edit().putStringSet("kept", before + now).commit()) return
+        for (pkg in now - before) runCatching { dpm.setUninstallBlocked(admin, pkg, true) }.onFailure { Log.w(TAG, "keep $pkg", it) }
+        for (pkg in before - now) if (!Config.isProtected(pkg, c.packageName)) runCatching { dpm.setUninstallBlocked(admin, pkg, false) }
+        prefs(c).edit().putStringSet("kept", now).commit()
+    }
+
+    /** Uninstall from the Store; with controls on, the screen has asked the password first. */
+    fun uninstall(c: Context, pkg: String): Installer.Outcome {
+        if (isBlocked(c, pkg)) return Installer.Outcome(false, "Blocked by parental controls")
+        val kept = pkg in set(c, "kept")
+        val dpm = c.getSystemService(android.app.admin.DevicePolicyManager::class.java)
+        if (kept) runCatching { dpm.setUninstallBlocked(Policy(c).admin, pkg, false) }
+        return try { Installer.uninstall(c, pkg) } finally {
+            if (kept) synchronized(this) {
+                // Forget the old mark, so the next look puts it back if the app is still there.
+                prefs(c).edit().putStringSet("kept", set(c, "kept") - pkg).commit()
+                reconcile(c)
+            }
+        }
+    }
+
+    /** The Car app is about to show [pkg]. Only an only-in-the-car app is let out, and only while [token] lives. */
+    @Synchronized
+    fun carOpen(c: Context, pkg: String, token: IBinder): Boolean {
+        if (!isOn(c)) return true
+        if (pkg !in carOnly(c)) return pkg !in blocked(c)
+        if (carToken !== token) {
+            dropToken()
+            val app = c.applicationContext
+            val death = IBinder.DeathRecipient { carClosed(app, token) }
+            try { token.linkToDeath(death, 0) } catch (_: android.os.RemoteException) { return false }
+            carToken = token
+            carDeath = death
+        }
+        lifted += pkg
+        reconcile(c)
+        return !Policy(c).isHidden(pkg)
+    }
+
+    /** The car's screen is gone, or the Car app is ([only] = the token that died). */
+    @Synchronized
+    fun carClosed(c: Context, only: IBinder? = null) {
+        if (only != null && only !== carToken) return
+        dropToken()
+        if (lifted.isEmpty()) return
+        lifted.clear()
+        reconcile(c)
+    }
+
+    private fun dropToken() {
+        carDeath?.let { d -> runCatching { carToken?.unlinkToDeath(d, 0) } }
+        carToken = null
+        carDeath = null
+    }
+}

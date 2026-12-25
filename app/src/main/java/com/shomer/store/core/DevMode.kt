@@ -67,6 +67,8 @@ object DevMode {
 
     private fun load(c: Context): Session? {
         if (storageUncertain) return null
+        // Parental controls keep installs shut, so no session can be open with them.
+        if (Parental.isOn(c)) return null
         return try {
             val p = prefs(c)
             if (p.getInt(PHASE, 0) != ACTIVE) return null
@@ -102,6 +104,7 @@ object DevMode {
         if (minutes !in 1..240) return Reply(UnlockProtocol.INVALID_DURATION)
         if (load(c) != null) return Reply(UnlockProtocol.ALREADY_ACTIVE)
 
+        if (Parental.isOn(c)) return Reply(UnlockProtocol.UNAVAILABLE)
         val boot = bootIdentity(c)
         if (!close(c) || boot < 0) return Reply(UnlockProtocol.UNAVAILABLE)
         val deadline = SystemClock.elapsedRealtime() + minutes * 60_000L

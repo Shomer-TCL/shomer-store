@@ -49,15 +49,20 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".OrdinaryParentalActivity" android:exported="false" />
-        <provider android:name=".core.OrdinaryParentalProvider"
-            android:authorities="com.shomer.store.parental" android:exported="true"
-            android:readPermission="com.shomer.store.permission.READ_PARENTAL_STATE"
-            android:writePermission="com.shomer.store.permission.READ_PARENTAL_STATE"
-            android:grantUriPermissions="false" />
-        <activity android:name=".AppActivity" android:exported="false" />
-        <activity android:name=".PermissionsActivity" android:exported="false" />
-        <activity android:name=".FilePickerActivity" android:exported="false" />
+        <!-- Settings opens an app's page here (extra "pkg"); the page itself only shows and asks. -->
+        <activity android:name=".AppActivity" android:exported="true" android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="com.shomer.store.action.APP" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".ParentalActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".PermissionsActivity" android:exported="false" android:launchMode="singleTop" />
+        <activity android:name=".FilePickerActivity" android:exported="false" android:launchMode="singleTop" />
 
         <receiver
             android:name=".core.AdminReceiver"
@@ -92,6 +97,15 @@
         <receiver android:name=".core.DeveloperUnlockExpiryReceiver" android:exported="false" />
         <receiver android:name=".core.SweepReceiver" android:exported="false" />
         <receiver android:name=".core.SessionResultReceiver" android:exported="false" />
+
+        <!-- Answers only Car, the Launcher and Settings, by their signature (checked on every call). -->
+        <provider
+            android:name=".core.ParentalProvider"
+            android:authorities="com.shomer.store.parental"
+            android:exported="true"
+            android:readPermission="com.shomer.store.permission.READ_PARENTAL_STATE"
+            android:writePermission="com.shomer.store.permission.READ_PARENTAL_STATE"
+            android:grantUriPermissions="false" />
 
         <service
             android:name=".core.DeveloperUnlockService"

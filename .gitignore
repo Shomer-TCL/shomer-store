@@ -8,3 +8,7 @@ local.properties
 !docs/*.pem
 .idea/
 *.iml
+smoke-out/
+testapps-out/
+__pycache__/
+phone-apks/

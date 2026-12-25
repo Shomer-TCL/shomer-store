@@ -10,27 +10,30 @@ import android.database.ContentObserver
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import com.shomer.store.core.OrdinaryParentalState as Policy
+import com.shomer.store.core.Parental
+import com.shomer.store.core.ParentalState
 import com.shomer.store.core.ParentalLock
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 
 /** Disposable emulator only. Same-app instrumentation, no production key or real app data. */
-class OrdinaryPolicyInstrumentation : Instrumentation() {
-    override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); start() }
+class ParentalInstrumentation : Instrumentation() {
+    /** "-e upgraded 1": Store 0.1.4's own check ran before the update and left its password, list and number. */
+    private var upgraded = false
+    override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); upgraded = arguments?.getString("upgraded") == "1"; start() }
     override fun onStart() {
         val result = Bundle()
         try {
             val ctx = targetContext
-            val uri = Policy.URI
+            val uri = Parental.STATE
             val resolver = ctx.contentResolver
             // The only launch fixture belongs to this ephemeral same-signed instrumentation APK.
             val dummy = context.packageName
             check(dummy == "com.shomer.store.test")
             fun verify(enabled: Boolean, blocked: Set<String>, revision: Long) {
                 resolver.query(uri, null, null, null, null)!!.use { c ->
-                    check(c.columnNames.contentEquals(Policy.columns))
+                    check(c.columnNames.contentEquals(ParentalState.columns))
                     check(c.count == 1 && c.moveToFirst())
                     check(c.getInt(0) == if (enabled) 1 else 0)
                     val arr = JSONArray(c.getString(1))
@@ -38,7 +41,7 @@ class OrdinaryPolicyInstrumentation : Instrumentation() {
                     check(c.getLong(2) == revision)
                 }
             }
-            verify(false, emptySet(), 0)
+            if (upgraded) verify(true, setOf(dummy), 2) else verify(false, emptySet(), 0)
             val screen = startActivitySync(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
             lateinit var actions: AppActions
             lateinit var entry: Entry
@@ -49,10 +52,30 @@ class OrdinaryPolicyInstrumentation : Instrumentation() {
             runOnMainSync {
                 val pm = ctx.packageManager
                 val info = pm.getApplicationInfo(dummy, 0)
-                entry = Entry(dummy, "Ordinary test fixture", info.loadIcon(pm), "0", false, null, null)
+                entry = Entry(dummy, "Test fixture", info.loadIcon(pm), "0", false, null, null)
                 actions = AppActions(screen) {}
                 // Prove the intent resolves only to our own synthetic activity.
-                check(actions.openIntent(dummy)?.component?.packageName == dummy)
+                if (!upgraded) check(actions.openIntent(dummy)?.component?.packageName == dummy)
+            }
+            if (upgraded) {
+                verifyOpen(false)
+                val lock = ParentalLock.get(ctx)
+                val now = lock.generation
+                check(lock.isSet && now != null)
+                // Its five wrong tries still make one wait, then its password opens and no other does.
+                check(lock.waitLeft() > 0 && lock.check("5678", now) == ParentalLock.Answer.WAIT)
+                Thread.sleep(lock.waitLeft() + 500)
+                check(lock.check("5678", now) == ParentalLock.Answer.RIGHT)
+                check(lock.check("1234", now) == ParentalLock.Answer.WRONG)
+                Parental.change(ctx) { it.copy(on = false) }
+                // The old file still says on; it is brought over once only.
+                check(ctx.getSharedPreferences("ordinary_parental", 0).getBoolean("enabled", false))
+                verify(false, setOf(dummy), 3)
+                verifyOpen(true)
+                runOnMainSync { screen.finish() }
+                result.putString("stream", "PASS update from Store 0.1.4: password, wait, switch, list and number kept.\n")
+                finish(Activity.RESULT_OK, result)
+                return
             }
             verifyOpen(true)
             val changed = CountDownLatch(1)
@@ -61,23 +84,28 @@ class OrdinaryPolicyInstrumentation : Instrumentation() {
             }
             resolver.registerContentObserver(uri, false, observer)
             try {
-                check(Policy.change(ctx, 0) { it.copy(enabled = true, blocked = setOf(dummy, "com.shomer.store")) })
+                // Not device owner here: On is refused by the screen's way in, and nothing changes.
+                check(!Parental.setOn(ctx, true))
+                verify(false, emptySet(), 0)
+                val car = "test.dummy.car"
+                check(Parental.change(ctx) { it.copy(on = true, blocked = setOf(dummy, "com.shomer.store"), car = setOf(car)) })
                 check(changed.await(5, TimeUnit.SECONDS))
-                verify(true, setOf(dummy), 1)
+                verify(true, setOf(dummy, car), 1)
                 verifyOpen(false)
-                check(!Policy.change(ctx, 0) { it.copy(enabled = false) })
-                verify(true, setOf(dummy), 1)
-                check(Policy.change(ctx, 1) { it.copy(enabled = false) })
-                verify(false, setOf(dummy), 2)
+                check(!Parental.choose(ctx, "com.shomer.store", Parental.Choice.BLOCKED))
+                verify(true, setOf(dummy, car), 1)
+                check(Parental.change(ctx) { it.copy(on = false) })
+                verify(false, setOf(dummy, car), 2)
                 verifyOpen(true)
-                val saved = ctx.getSharedPreferences("ordinary_parental", 0)
-                check(!saved.getBoolean("enabled", true) && saved.getLong("revision", 0) == 2L)
-                check(saved.getStringSet("blocked", emptySet()) == setOf(dummy))
+                val saved = ctx.getSharedPreferences("parental", 0)
+                check(!saved.getBoolean("on", true) && saved.getLong("revision", 0) == 2L)
+                check(saved.getStringSet("blocked", emptySet()) == setOf(dummy) && saved.getStringSet("car", emptySet()) == setOf(car))
             } finally { resolver.unregisterContentObserver(observer); runOnMainSync { screen.finish() } }
             check(runCatching { resolver.insert(uri, ContentValues()) }.isFailure)
             check(runCatching { resolver.update(uri, ContentValues(), null, null) }.isFailure)
             check(runCatching { resolver.delete(uri, null, null) }.isFailure)
-            check(runCatching { resolver.call(uri, "write", null, null) }.isFailure)
+            for (method in listOf("write", "list", "car_open", "car_closed"))
+                check(runCatching { resolver.call(uri, method, null, null) }.isFailure)
             val lock = ParentalLock.get(ctx)
             check(!lock.isSet)
             check(lock.set("1234", false, null))
@@ -90,10 +118,10 @@ class OrdinaryPolicyInstrumentation : Instrumentation() {
             repeat(5) { check(lock.check("0000", newer) == ParentalLock.Answer.WRONG) }
             check(lock.waitLeft() > 0)
             check(ParentalLock.get(ctx).check("5678", newer) == ParentalLock.Answer.WAIT)
-            result.putString("stream", "PASS ordinary provider: defaults, exact schema, notification, durable revision, stale mutation rejection, protected package, off retains choices, actual synthetic Open intent/row gating, read only, password change and persisted cooldown.\n")
+            result.putString("stream", "PASS parental provider: defaults, exact schema, notification, durable revision, On refused without device owner, protected package, off retains choices, actual synthetic Open intent/row gating, read only, password change and persisted cooldown.\n")
             finish(Activity.RESULT_OK, result)
         } catch (t: Throwable) {
-            result.putString("stream", "FAIL ordinary provider: " + t.javaClass.simpleName + " " + t.message)
+            result.putString("stream", "FAIL parental provider: " + t.javaClass.simpleName + " " + t.message)
             finish(Activity.RESULT_CANCELED, result)
         }
     }

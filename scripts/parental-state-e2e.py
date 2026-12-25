@@ -1,4 +1,4 @@
-"""Run only the ordinary Store state contract on the disposable emulator left by base smoke test."""
+"""Run only the parental state contract on the disposable emulator left by base smoke test."""
 import importlib.util
 from pathlib import Path
 
@@ -15,9 +15,9 @@ def main():
     assert "Permission Denial" in denied or "SecurityException" in denied, denied
     base.install_exact("app/build/outputs/apk/androidTest/debug", test=True)
     # Raw output includes the Activity.RESULT_OK code; normal -w prints only the stream.
-    result = base.adb("shell", "am", "instrument", "-w", "-r", "com.shomer.store.test/com.shomer.store.OrdinaryPolicyInstrumentation")
+    result = base.adb("shell", "am", "instrument", "-w", "-r", "com.shomer.store.test/com.shomer.store.ParentalInstrumentation")
     print(result, flush=True)
-    assert "PASS ordinary provider:" in result and "INSTRUMENTATION_CODE: -1" in result, result
+    assert "PASS parental provider:" in result and "INSTRUMENTATION_CODE: -1" in result, result
     print("PASS signature permission rejects untrusted shell; same-signed instrumentation verifies read-only state.")
 if __name__ == "__main__":
     main()

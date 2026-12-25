@@ -1,8 +1,8 @@
 package com.shomer.store.core
 
-/** Pure admission decisions. The required route is supplied only by Updater's internal worker. */
-internal object OrdinaryInstallAdmission {
-    fun manualAllowed(state: OrdinaryParentalState.State?) = state != null && !state.enabled
+/** Pure admission decisions. A parental state that can't be read refuses. */
+internal object InstallAdmission {
+    fun manualAllowed(parentalOn: Boolean?) = parentalOn == false
 
     fun requiredLatest(state: Updater.State, release: Release): Boolean =
         state.forced && state.apps.packageName == release.packageName &&

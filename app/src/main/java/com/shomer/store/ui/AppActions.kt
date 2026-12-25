@@ -7,10 +7,10 @@ import android.text.format.Formatter
 import com.shomer.store.core.Config
 import com.shomer.store.core.Entry
 import com.shomer.store.core.Installer
+import com.shomer.store.core.Parental
 import com.shomer.store.core.Policy
 import com.shomer.store.core.Release
 import com.shomer.store.core.Updater
-import com.shomer.store.core.OrdinaryParentalState
 import com.shomer.store.core.Verifier
 import com.shomer.store.PermissionsActivity
 
@@ -28,32 +28,60 @@ class AppActions(
 
     private fun screenOpen(): Boolean = !activity.isFinishing && !activity.isDestroyed
 
+    /** The one thing to do with an app now: update it, install it, or open it. */
+    class Primary(val label: String, val run: () -> Unit)
+
+    fun primary(e: Entry): Primary? {
+        val latest = e.releases?.latest
+        return when {
+            latest != null && (e.hasUpdate || !e.installed) && !installsOff(e) ->
+                Primary(if (e.installed) "Update" else "Install") { install(latest, e.label) }
+            e.installed && openIntent(e.packageName) != null -> Primary("Open") { open(e.packageName) }
+            else -> null
+        }
+    }
+
+    /** Parental controls turn installs and updates off, all but a required update. */
+    private fun installsOff(e: Entry) = Parental.isOn(activity) && e.state?.forced != true
+
+    /** Why there is no Install or Update here, when parental controls are the reason. */
+    fun whyOff(e: Entry): String? =
+        if (e.releases != null && (e.hasUpdate || !e.installed) && installsOff(e)) Parental.INSTALLS_OFF else null
+
+    fun badge(e: Entry): String = when {
+        e.state?.forced == true -> "Required"
+        e.hasUpdate -> "Update"
+        !e.installed -> "New"
+        else -> "Installed"
+    }
+
     fun rows(e: Entry): List<Row> {
         val out = mutableListOf<Row>()
         val self = activity.packageName
         val protected = Config.isProtected(e.packageName, self)
         val rel = e.releases
 
-        val allowInstall = Updater.manualInstallsAllowed(activity)
-        if (!allowInstall && rel != null && (!e.installed || e.state?.hasUpdate == true)) {
-            out += Row("Installs and updates disabled", "Parental controls are on")
-        }
-        if (allowInstall && !e.installed && rel != null) {
-            out += Row("Install ${rel.latest.versionName}", sizeLine(rel.latest), onClick = { install(rel.latest, e.label) })
-        }
-        if (allowInstall && e.installed && e.state?.hasUpdate == true && rel != null) {
-            val newer = e.state.newer
-            out += Row(
-                "Update to ${rel.latest.versionName}",
-                if (e.state.forced) "Required update" else sizeLine(rel.latest),
-                onClick = { install(rel.latest, e.label) },
-            )
-            if (newer.size > 1) {
-                out += Row("Choose version…", "${newer.size} newer versions", onClick = { chooseVersion(newer, e.label) })
+        val off = whyOff(e)
+        if (off != null) {
+            out += Row(if (e.installed) "Update is off" else "Install is off", off)
+        } else {
+            if (!e.installed && rel != null) {
+                out += Row("Install ${rel.latest.versionName}", sizeLine(rel.latest), onClick = { install(rel.latest, e.label) })
+            }
+            if (e.hasUpdate && rel != null) {
+                out += Row(
+                    "Update to ${rel.latest.versionName}",
+                    if (e.state!!.forced) "Required update" else sizeLine(rel.latest),
+                    onClick = { install(rel.latest, e.label) },
+                )
+                val newer = e.state.newer
+                if (newer.size > 1 && !Parental.isOn(activity)) {
+                    out += Row("Choose version…", "${newer.size} newer versions", onClick = { chooseVersion(newer, e.label) })
+                }
             }
         }
         if (e.state?.romUpdate == true && rel != null) {
-            out += Row("Comes with the ROM", "${rel.latest.versionName} is out. Android can't update this built-in app; the next ROM build brings it.")
+            out += Row("${rel.latest.versionName} is out", "Built into the phone: it comes with the next system update.")
         }
         if (!e.installed) return out
 
@@ -62,7 +90,10 @@ class AppActions(
         }
         if (!protected && !e.system) {
             out += Row("Uninstall", onClick = {
-                ListDialog.confirm(activity, "Uninstall ${e.label}?", "Uninstall") { uninstall(e) }
+                ListDialog.confirm(activity, "Uninstall ${e.label}?", "Uninstall") {
+                    // Taking an app off is behind the same password while the controls are on.
+                    if (Parental.isOn(activity)) PasswordDialog.ask(activity) { uninstall(e) } else uninstall(e)
+                }
             })
         }
         if (!protected) {
@@ -106,7 +137,7 @@ class AppActions(
         return out
     }
 
-    private fun sizeLine(r: Release): String? =
+    fun sizeLine(r: Release): String? =
         if (r.size > 0) Formatter.formatShortFileSize(activity, r.size) else null
 
     private fun chooseVersion(newer: List<Release>, label: String) {
@@ -115,10 +146,32 @@ class AppActions(
         }).show()
     }
 
-    fun install(r: Release, label: String) {
+    /** One after another; an app that fails is named at the end and the rest go on. */
+    fun installAll(all: List<Entry>) {
+        val failed = mutableListOf<String>()
+        fun next(i: Int) {
+            if (!screenOpen()) return
+            val e = all.getOrNull(i)
+            if (e == null) {
+                if (failed.isEmpty()) activity.toastShort("All apps updated")
+                else message("Not updated", failed.joinToString(", "))
+                refresh()
+                return
+            }
+            install(e.releases!!.latest, e.label) { ok ->
+                if (!ok) failed += e.label
+                next(i + 1)
+            }
+        }
+        next(0)
+    }
+
+    /** [then] takes the place of the message at the end (used by [installAll]). */
+    fun install(r: Release, label: String, then: ((Boolean) -> Unit)? = null) {
         if (installPending || !screenOpen()) return
-        if (!Updater.manualInstallsAllowed(activity)) {
-            message("Not installed", "Installs and updates are disabled by parental controls")
+        if (!Updater.mayInstall(activity, r)) {
+            if (then != null) return then(false)
+            message("Not installed", Parental.INSTALLS_OFF)
             refresh()
             return
         }
@@ -130,7 +183,7 @@ class AppActions(
             inline(r.packageName, -1, "Starting…")
             val app = activity.applicationContext
             Bg.run(activity, {
-                Updater.installRelease(app, r) { n ->
+                Updater.installRelease(app, r, onProgress = { n ->
                     activity.runOnUiThread {
                         if (!screenOpen()) return@runOnUiThread
                         val done = Formatter.formatShortFileSize(activity, n)
@@ -141,22 +194,22 @@ class AppActions(
                             else -> inline(r.packageName, -1, "Downloading $done")
                         }
                     }
-                }
+                })
             }) { res ->
                 installPending = false
                 screen?.keysBlocked = false
                 inline(r.packageName, null, null)
-                finish(res, "$label ${r.versionName} installed")
+                if (then != null) then(res.getOrNull()?.ok == true) else finish(res, "$label ${r.versionName} installed")
             }
             return
         }
         val busy = BusyDialog(activity, "Downloading $label ${r.versionName}…").also { it.show() }
         Bg.run(activity, {
-            Updater.installRelease(activity, r) { n ->
+            Updater.installRelease(activity, r, onProgress = { n ->
                 activity.runOnUiThread {
                     if (screenOpen()) busy.update("Downloading $label… ${Formatter.formatShortFileSize(activity, n)}")
                 }
-            }
+            })
         }) { res ->
             installPending = false
             busy.dismiss()
@@ -168,7 +221,7 @@ class AppActions(
         if (uninstallPending || !screenOpen()) return
         uninstallPending = true
         val busy = BusyDialog(activity, "Removing ${e.label}…").also { it.show() }
-        Bg.run(activity, { Installer.uninstall(activity, e.packageName) }) { res ->
+        Bg.run(activity, { Parental.uninstall(activity.applicationContext, e.packageName) }) { res ->
             uninstallPending = false
             busy.dismiss()
             finish(res, "${e.label} removed")
@@ -192,8 +245,7 @@ class AppActions(
 
     /** The app's own start screen, or null when there is none or [OpenRules] keeps it closed. */
     internal fun openIntent(pkg: String): Intent? {
-        val ordinary = runCatching { OrdinaryParentalState.read(activity) }.getOrNull()
-        if (!OrdinaryParentalState.allowsOpen(ordinary, pkg)) return null
+        if (Parental.isBlocked(activity, pkg)) return null
         val pm = activity.packageManager
         val intent = pm.getLaunchIntentForPackage(pkg) ?: return null
         val screen = intent.resolveActivityInfo(pm, 0)
