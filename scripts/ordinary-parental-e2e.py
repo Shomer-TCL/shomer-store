@@ -14,7 +14,8 @@ def main():
     denied = base.adb("shell", "content", "query", "--uri", "content://com.shomer.store.parental/state", check=False)
     assert "Permission Denial" in denied or "SecurityException" in denied, denied
     base.install_exact("app/build/outputs/apk/androidTest/debug", test=True)
-    result = base.adb("shell", "am", "instrument", "-w", "com.shomer.store.test/com.shomer.store.OrdinaryPolicyInstrumentation")
+    # Raw output includes the Activity.RESULT_OK code; normal -w prints only the stream.
+    result = base.adb("shell", "am", "instrument", "-w", "-r", "com.shomer.store.test/com.shomer.store.OrdinaryPolicyInstrumentation")
     print(result, flush=True)
     assert "PASS ordinary provider:" in result and "INSTRUMENTATION_CODE: -1" in result, result
     print("PASS signature permission rejects untrusted shell; same-signed instrumentation verifies read-only state.")
