@@ -12,6 +12,9 @@ object OrdinaryParentalState {
     fun canBlock(pkg: String): Boolean = pkg.length <= 255 &&
         pkg.matches(Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")) && pkg !in essential
     data class State(val enabled: Boolean = false, val blocked: Set<String> = emptySet(), val revision: Long = 0)
+    /** Ordinary known restrictions only. Never block an essential package, including from malformed state. */
+    fun allowsOpen(state: State?, pkg: String): Boolean =
+        state?.enabled != true || !canBlock(pkg) || pkg !in state.blocked
     private var durable: State? = null
     @Synchronized fun read(context: Context): State {
         durable?.let { return it }

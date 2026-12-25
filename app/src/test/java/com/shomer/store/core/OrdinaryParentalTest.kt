@@ -34,6 +34,11 @@ class OrdinaryParentalTest {
             "com.shomer.phone", "com.shomer.messages", "", "bad space", "bad", "1.test"))
             assertFalse(pkg, OrdinaryParentalState.canBlock(pkg))
         assertTrue(OrdinaryParentalState.canBlock("test.dummy.reader"))
+        val selected = OrdinaryParentalState.State(enabled = true, blocked = setOf("test.dummy.reader", "com.shomer.store"))
+        assertFalse(OrdinaryParentalState.allowsOpen(selected, "test.dummy.reader"))
+        assertTrue(OrdinaryParentalState.allowsOpen(selected.copy(enabled = false), "test.dummy.reader"))
+        assertTrue(OrdinaryParentalState.allowsOpen(selected, "com.shomer.store"))
+        assertTrue(OrdinaryParentalState.allowsOpen(null, "test.dummy.reader"))
         assertFalse(OrdinaryParentalState.State().enabled)
         assertEquals(0L, OrdinaryParentalState.State().revision)
     }

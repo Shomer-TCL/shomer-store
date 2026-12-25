@@ -191,9 +191,9 @@ class AppActions(
     }
 
     /** The app's own start screen, or null when there is none or [OpenRules] keeps it closed. */
-    private fun openIntent(pkg: String): Intent? {
+    internal fun openIntent(pkg: String): Intent? {
         val ordinary = runCatching { OrdinaryParentalState.read(activity) }.getOrNull()
-        if (ordinary == null || ordinary.enabled && pkg in ordinary.blocked) return null
+        if (!OrdinaryParentalState.allowsOpen(ordinary, pkg)) return null
         val pm = activity.packageManager
         val intent = pm.getLaunchIntentForPackage(pkg) ?: return null
         val screen = intent.resolveActivityInfo(pm, 0)
