@@ -10,6 +10,7 @@ import com.shomer.store.core.Installer
 import com.shomer.store.core.Policy
 import com.shomer.store.core.Release
 import com.shomer.store.core.Updater
+import com.shomer.store.core.OrdinaryParentalState
 import com.shomer.store.core.Verifier
 import com.shomer.store.PermissionsActivity
 
@@ -33,10 +34,14 @@ class AppActions(
         val protected = Config.isProtected(e.packageName, self)
         val rel = e.releases
 
-        if (!e.installed && rel != null) {
+        val allowInstall = Updater.manualInstallsAllowed(activity)
+        if (!allowInstall && rel != null && (!e.installed || e.state?.hasUpdate == true)) {
+            out += Row("Installs and updates disabled", "Parental controls are on")
+        }
+        if (allowInstall && !e.installed && rel != null) {
             out += Row("Install ${rel.latest.versionName}", sizeLine(rel.latest), onClick = { install(rel.latest, e.label) })
         }
-        if (e.installed && e.state?.hasUpdate == true && rel != null) {
+        if (allowInstall && e.installed && e.state?.hasUpdate == true && rel != null) {
             val newer = e.state.newer
             out += Row(
                 "Update to ${rel.latest.versionName}",
@@ -112,6 +117,11 @@ class AppActions(
 
     fun install(r: Release, label: String) {
         if (installPending || !screenOpen()) return
+        if (!Updater.manualInstallsAllowed(activity)) {
+            message("Not installed", "Installs and updates are disabled by parental controls")
+            refresh()
+            return
+        }
         installPending = true
         val inline = onProgress
         if (inline != null) {
@@ -182,6 +192,8 @@ class AppActions(
 
     /** The app's own start screen, or null when there is none or [OpenRules] keeps it closed. */
     private fun openIntent(pkg: String): Intent? {
+        val ordinary = runCatching { OrdinaryParentalState.read(activity) }.getOrNull()
+        if (ordinary == null || ordinary.enabled && pkg in ordinary.blocked) return null
         val pm = activity.packageManager
         val intent = pm.getLaunchIntentForPackage(pkg) ?: return null
         val screen = intent.resolveActivityInfo(pm, 0)

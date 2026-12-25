@@ -52,23 +52,58 @@ object Updater {
         return State(apps, name, code, newer, isRomOnly(pi.applicationInfo?.flags ?: 0))
     }
 
-    /** Downloads, verifies and installs one release. Throws [Verifier.Rejected] or returns the outcome. */
-    fun installRelease(context: Context, release: Release, onProgress: ((Long) -> Unit)? = null): Installer.Outcome {
-        return withInstallAdmission(release.packageName) {
-            withStagedApk(File(context.cacheDir, "dl")) { apk ->
-                val sha = Http.download(release.apkUrl, apk, onProgress)
-                val checked = Verifier.check(context, apk, release.packageName, release.sha256, sha)
-                Installer.install(context, apk, checked.packageName)
-            }
-        }
+    /** Public UI/local entry points never carry automatic required-update authority. */
+    fun manualInstallsAllowed(context: Context): Boolean = OrdinaryInstallAdmission.manualAllowed(
+        runCatching { OrdinaryParentalState.read(context) }.getOrNull()
+    )
+
+    private fun denied() = Installer.Outcome(false, "Installs and updates are disabled by parental controls")
+    private fun noLongerRequired() = Installer.Outcome(false, "The required update is no longer applicable")
+
+    /** Downloads, verifies and installs one manually selected release. */
+    fun installRelease(context: Context, release: Release, onProgress: ((Long) -> Unit)? = null): Installer.Outcome =
+        installCatalog(context, release, onProgress, { manualInstallsAllowed(context) }, ::denied)
+
+    /** This private route is used only with the fresh catalog fetched by runForced.
+     * Recheck the actual installed version both before download and just before admission.
+     * The latest release need not itself have a force marker: a newer required predecessor suffices.
+     */
+    private fun installRequired(context: Context, apps: AppReleases): Installer.Outcome {
+        val release = apps.latest
+        val allowed = { runCatching { OrdinaryInstallAdmission.requiredLatest(state(context, apps), release) }.getOrDefault(false) }
+        return installCatalog(context, release, null, allowed, ::noLongerRequired)
     }
 
+    private fun installCatalog(context: Context, release: Release, onProgress: ((Long) -> Unit)?,
+        allowed: () -> Boolean, onDenied: () -> Installer.Outcome): Installer.Outcome =
+        OrdinaryInstallAdmission.ifAllowed(allowed, onDenied) {
+            withInstallAdmission(release.packageName) {
+                OrdinaryInstallAdmission.ifAllowed(allowed, onDenied) {
+                    withStagedApk(File(context.cacheDir, "dl")) { apk ->
+                        val sha = Http.download(release.apkUrl, apk, onProgress)
+                        val checked = Verifier.check(context, apk, release.packageName, release.sha256, sha)
+                        // Admission boundary: an already admitted PackageInstaller session is not canceled.
+                        OrdinaryInstallAdmission.ifAllowed(allowed, onDenied) {
+                            Installer.install(context, apk, checked.packageName)
+                        }
+                    }
+                }
+            }
+        }
+
     fun installLocal(context: Context, file: File): Installer.Outcome {
+        val allowed = { manualInstallsAllowed(context) }
         // Copy first so the checked bytes are exactly the installed bytes.
-        return withStagedApk(File(context.cacheDir, "local")) { apk ->
-            file.inputStream().use { i -> apk.outputStream().use { o -> i.copyTo(o) } }
-            val checked = Verifier.check(context, apk)
-            withInstallAdmission(checked.packageName) { Installer.install(context, apk, checked.packageName) }
+        return OrdinaryInstallAdmission.ifAllowed(allowed, ::denied) {
+            withStagedApk(File(context.cacheDir, "local")) { apk ->
+                file.inputStream().use { i -> apk.outputStream().use { o -> i.copyTo(o) } }
+                val checked = Verifier.check(context, apk)
+                withInstallAdmission(checked.packageName) {
+                    OrdinaryInstallAdmission.ifAllowed(allowed, ::denied) {
+                        Installer.install(context, apk, checked.packageName)
+                    }
+                }
+            }
         }
     }
 
@@ -93,7 +128,7 @@ object Updater {
             if (!s.forced) continue
             if (shouldStop()) return summary.display()
             try {
-                val out = installRelease(context, apps.latest)
+                val out = installRequired(context, apps)
                 Log.i(TAG, "forced ${apps.packageName} -> ${apps.latest.versionName}: ${out.message}")
                 if (out.ok) summary.installed("${apps.packageName} ${apps.latest.versionName}") else summary.failed()
             } catch (e: Exception) {

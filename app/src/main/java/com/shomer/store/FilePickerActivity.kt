@@ -87,8 +87,16 @@ class FilePickerActivity : ListScreen() {
 
     private fun pick(f: File) {
         if (installing || isFinishing || isDestroyed) return
+        if (!Updater.manualInstallsAllowed(this)) {
+            toastShort("Installs are disabled by parental controls")
+            return
+        }
         ListDialog.confirm(this, "Install ${f.name}?", "Install") {
             if (installing || isFinishing || isDestroyed) return@confirm
+            if (!Updater.manualInstallsAllowed(this)) {
+                toastShort("Installs are disabled by parental controls")
+                return@confirm
+            }
             installing = true
             val busy = BusyDialog(this, "Checking ${f.name}…").also { it.show() }
             Bg.run(this, { Updater.installLocal(this, f) }) { res ->

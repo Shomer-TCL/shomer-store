@@ -7,6 +7,7 @@ import android.view.KeyEvent
 import com.shomer.store.core.Catalog
 import com.shomer.store.core.Entry
 import com.shomer.store.core.Policy
+import com.shomer.store.core.Updater
 import com.shomer.store.dpad.TabKeys
 import com.shomer.store.ui.AppActions
 import com.shomer.store.ui.Bg
@@ -175,7 +176,10 @@ class MainActivity : ListScreen() {
     override fun onMenu() {
         val rows = mutableListOf(
             Row("Refresh", onClick = { reload(network = true) }),
-            Row("Install from file", onClick = { startActivity(Intent(this, FilePickerActivity::class.java)) }),
+            if (Updater.manualInstallsAllowed(this)) Row("Install from file", onClick = {
+                if (Updater.manualInstallsAllowed(this)) startActivity(Intent(this, FilePickerActivity::class.java))
+                else toastShort("Installs are disabled by parental controls")
+            }) else Row("Install from file", "Disabled by parental controls"),
             Row(if (showSystem) "Hide system apps" else "Show system apps", onClick = {
                 showSystem = !showSystem
                 reload(network = false)
