@@ -613,7 +613,45 @@ def keyboard_on():
               lambda now: now["listed"] == [ime])
 
 
-def prepare(names, store="app/build/outputs/apk/debug"):
+def install_lock(seconds):
+    """Waits for the install lock. When it doesn't come, keeps what tells why: what Android still has to deliver,
+    what the Store's threads are doing, and who Android thinks the owner is."""
+    try:
+        until("installs are locked", lambda: "no_install_apps" in shell("dumpsys user"), seconds)
+    except RuntimeError:
+        for name, cmd in {
+            "broadcasts": "dumpsys activity broadcasts",
+            "threads": f"kill -3 $(pidof {STORE}); sleep 4; cat /data/anr/$(ls -t /data/anr | head -1)",
+            "device-policy": "dumpsys device_policy; dumpsys user",
+            "store": f"dumpsys activity processes {STORE}; dumpsys activity services {STORE}; dumpsys alarm | grep -B2 -A4 {STORE}",
+        }.items():
+            try:
+                (OUT / f"not-locked-{name}.txt").write_text(shell(cmd), encoding="utf-8")
+            except Exception as e:
+                print(f"no {name}:", e, flush=True)
+        print("not locked; the reasons are in not-locked-*.txt. The owner:",
+              shell("dumpsys device_policy | grep -A4 'Device Owner'"), flush=True)
+        raise
+
+
+def own_the_phone(slowly=False):
+    """Makes the Store the phone's owner. Android does it in two steps: the Store becomes an admin and is told so, and
+    then it becomes the owner. "dpm" does both within milliseconds, so the Store sees itself as owner or not, by
+    chance. Slowly: the Store has looked, and was not the owner yet, before it becomes the owner."""
+    admin = f"{STORE}/{STORE}.core.AdminReceiver"
+    if not slowly:
+        print(shell(f"dpm set-device-owner {admin}"), flush=True)
+        return
+    for step in ("ADMIN", "OWNER"):
+        rc, out = agent.ask(f"{step} {admin}".encode(), 60)
+        need(rc == 0, f"the Store becomes the phone's {step.lower()} {out.decode(errors='replace')}")
+        if step == "ADMIN":
+            until("the Store runs", lambda: shell(f"pidof {STORE}").strip(), 30)
+            time.sleep(8)
+            need("no_install_apps" not in shell("dumpsys user"), "an admin that is not the owner can't lock installs yet")
+
+
+def prepare(names, store="app/build/outputs/apk/debug", slowly=False, old_store=False):
     """The release list, the Store as device owner, and the given test apps, on a screen the phone's size."""
     base.disposable_emulator()
     LIST.extend(r for r in json.loads((APPS / "releases.json").read_text())
@@ -632,11 +670,20 @@ def prepare(names, store="app/build/outputs/apk/debug"):
     publish(RADIO, "Radio", "2.0")
 
     without_adb()
-    result = shell(f"dpm set-device-owner {STORE}/.core.AdminReceiver")
-    print(result, flush=True)
+    own_the_phone(slowly)
     time.sleep(8)
     need(STORE in shell("dumpsys device_policy | grep -A4 'Device Owner'"), "the Store is device owner")
-    until("installs are locked", lambda: "no_install_apps" in shell("dumpsys user"), 30)
+    if old_store:
+        lock_of_an_old_store()
+    install_lock(30)
+
+
+def lock_of_an_old_store():
+    """Up to 0.1.4 the Store may miss the moment it becomes the owner (see own_the_phone) and then stays unlocked until
+    its next sweep, up to 10 minutes later, or the next start of the phone. That can't be changed any more in a
+    released version, so the phone is started again here, and then the lock has to be there."""
+    print("the lock before the restart:", "no_install_apps" in shell("dumpsys user"), flush=True)
+    restart()
 
 
 def first_password():
@@ -743,7 +790,7 @@ def restart():
 def link():
     """The short run: the way the checks talk to the emulator, before and after the Store turns debugging off and after
     a restart, the keyboard on and off, and the first choices after that."""
-    prepare((f"{GAMES}-1.0", f"{RADIO}-1.0", f"{MAPS}-1.0", f"{CAR}-9.9"))
+    prepare((f"{GAMES}-1.0", f"{RADIO}-1.0", f"{MAPS}-1.0", f"{CAR}-9.9"), slowly=True)
     need(shell("settings get global adb_enabled").strip() == "0", "the Store has turned USB debugging off")
     print("adbd:", shell("getprop init.svc.adbd").strip(), "| adb devices:", host("adb", "devices").splitlines()[1:], flush=True)
     for again in ("", " after a restart"):
@@ -776,7 +823,7 @@ def link():
 
 
 def main():
-    prepare((f"{GAMES}-1.0", f"{RADIO}-1.0", f"{MAPS}-1.0", f"{CAR}-9.9"))
+    prepare((f"{GAMES}-1.0", f"{RADIO}-1.0", f"{MAPS}-1.0", f"{CAR}-9.9"), slowly=True)
     for pkg in (GAMES, RADIO, MAPS):
         need(opens(pkg) == 1, f"{pkg} opens before any block")
         need(notified(pkg), f"{pkg} has a notification")

@@ -157,7 +157,8 @@ def main():
     old_home = pair == "old-home"
     launcher = f"pair-apks/launcher-{OLD_HOME}.apk" if old_home else "phone-apks/launcher.apk"
     need("Success" in adb("install", "-t", "-g", launcher), f"{launcher} put on the phone")
-    p.prepare((f"{GAMES}-1.0", f"{RADIO}-1.0", f"{NOTES}-1.0"), "app/build/outputs/apk/debug" if old_home else "pair-apks/store")
+    p.prepare((f"{GAMES}-1.0", f"{RADIO}-1.0", f"{NOTES}-1.0"), "app/build/outputs/apk/debug" if old_home else "pair-apks/store",
+              old_store=not old_home)
     home, store = p.version(LAUNCHER), p.version(STORE)
     print(f"PAIR: Home {home} with Store {store}", flush=True)
     need((home == OLD_HOME) == old_home and (store == OLD_STORE) != old_home and home and store, "one of the two is the released one, the other is new")

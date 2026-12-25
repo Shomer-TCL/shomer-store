@@ -103,8 +103,10 @@ def main():
     p.keyboards_off()
     print(p.adb("remount", check=False), flush=True)
     p.without_adb()
-    print(shell(f"dpm set-device-owner {STORE}/.core.AdminReceiver"), flush=True)
-    until("installs are locked", lambda: "no_install_apps" in shell("dumpsys user"), 60)
+    p.own_the_phone()
+    time.sleep(8)
+    p.lock_of_an_old_store()
+    p.install_lock(60)
 
     # What a new ROM does: another Store in /system, with the phone's data kept.
     in_system(this)

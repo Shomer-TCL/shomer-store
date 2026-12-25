@@ -1,5 +1,7 @@
 package com.shomer.test;
 
+import android.content.ComponentName;
+import android.os.IBinder;
 import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.InputEvent;
@@ -48,6 +50,9 @@ public class Agent {
                     String[] w = text.trim().split(" ");
                     hold(Integer.parseInt(w[1]), Long.parseLong(w[2]));
                     out = new byte[0];
+                } else if (text.startsWith("ADMIN ") || text.startsWith("OWNER ")) {
+                    own(text.startsWith("OWNER "), ComponentName.unflattenFromString(text.substring(6).trim()));
+                    out = new byte[0];
                 } else {
                     File cmd = new File(DIR, "agent.cmd"), to = new File(DIR, "agent.out");
                     Files.write(cmd.toPath(), body);
@@ -78,6 +83,20 @@ public class Agent {
         send.invoke(manager, new KeyEvent(down, down, KeyEvent.ACTION_DOWN, code, 0, 0, -1, 0, 0, InputDevice.SOURCE_KEYBOARD), 2);
         Thread.sleep(ms);
         send.invoke(manager, new KeyEvent(down, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, code, 0, 0, -1, 0, 0, InputDevice.SOURCE_KEYBOARD), 2);
+    }
+
+    /** The two steps in which an app becomes the phone's owner, one at a time ("dpm set-device-owner" does both at once). */
+    private static void own(boolean owner, ComponentName admin) throws Exception {
+        Object binder = Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "device_policy");
+        Class<?> c = Class.forName("android.app.admin.IDevicePolicyManager");
+        Object dpm = Class.forName("android.app.admin.IDevicePolicyManager$Stub").getMethod("asInterface", IBinder.class).invoke(null, binder);
+        try {
+            if (!owner) c.getMethod("setActiveAdmin", ComponentName.class, boolean.class, int.class).invoke(dpm, admin, false, 0);
+            else if (!(Boolean) c.getMethod("setDeviceOwner", ComponentName.class, String.class, int.class).invoke(dpm, admin, "Shomer Store", 0))
+                throw new IllegalStateException("refused");
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            throw new IllegalStateException(String.valueOf(e.getCause()));
+        }
     }
 
     private static void answer(String id, int rc, byte[] out) throws Exception {
