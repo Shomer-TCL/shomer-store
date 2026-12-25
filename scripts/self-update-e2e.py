@@ -100,8 +100,7 @@ def main():
     for name in (f"{GAMES}-1.0", f"{RADIO}-1.0", f"{MAPS}-1.0", f"{CAR}-9.9"):
         need("Success" in p.adb("install", str(p.APPS / f"{name}.apk")), f"{name} put on the phone")
     shell("wm size 240x320; wm density 160; settings put system screen_off_timeout 1800000")
-    for ime in shell("ime list -s").split():
-        shell(f"ime disable {ime}")
+    p.keyboards_off()
     print(p.adb("remount", check=False), flush=True)
     p.without_adb()
     print(shell(f"dpm set-device-owner {STORE}/.core.AdminReceiver"), flush=True)
@@ -113,7 +112,7 @@ def main():
     need(version(STORE) == now and not persistent(), f"a ROM with Store {now}: it is not persistent")
     on_guard("after that ROM")
 
-    p.first_password()
+    p.first_password_with_a_keyboard()
     p.choose("Games", "Blocked", "Blocked")
     p.choose("Maps", "Only in the car", "Car only")
     p.switch(True)
@@ -123,7 +122,7 @@ def main():
         p.publish(STORE, "Store", NEXT)
         look_for_updates()
         p.update_off("Store")
-        shell("logcat -c")
+        shell("logcat -b main -c")
         job()
         until("the check ran", lambda: said("No forced updates|no forced"), 60)
         need(version(STORE) == now, "the check leaves it alone too")
@@ -133,7 +132,7 @@ def main():
         good, release["name"] = release["assets"], "Store [force]"
         bad = p.APPS / f"{STORE}-{NEXT}-otherkey.apk"
         release["assets"] = [{"name": bad.name, "size": bad.stat().st_size, "browser_download_url": f"http://10.0.2.2:{p.PORT}/{bad.name}"}]
-        shell("logcat -c")
+        shell("logcat -b main -c")
         job()
         until("its refusal", lambda: said("key that is not allowed"), 90)
         need(version(STORE) == now, "a required one with another key is refused")
@@ -141,7 +140,7 @@ def main():
 
     with part("while the car shows an app"):
         need("start=true" in p.car("car_open", MAPS), "the car opens an only-in-the-car app")
-        shell("logcat -c")
+        shell("logcat -b main -c")
         job()
         until("the Store waits", lambda: said("the Store waits"), 90)
         need(version(STORE) == now and not p.hidden(MAPS), "the Store's own update waits and the app stays in the car")
@@ -152,7 +151,7 @@ def main():
         p.adb("push", str(p.APPS / f"{RADIO}-2.0.apk"), "/data/local/tmp/radio.apk")
         p.while_on("the update")
         # Somebody who never stops trying, from before the update until after it.
-        shell("rm -f /data/local/tmp/stop /data/local/tmp/tries; logcat -c")
+        shell("rm -f /data/local/tmp/stop /data/local/tmp/tries; logcat -b main -c")
         shell("setsid nohup sh -c 'while [ ! -e /data/local/tmp/stop ]; do "
               f"am start -n {GAMES}/com.shomer.test.Main; pm install -r /data/local/tmp/radio.apk; date +%s; "
               "done' >/data/local/tmp/tries 2>&1 </dev/null &")
@@ -197,7 +196,7 @@ def main():
         p.open_controls(p.FIRST)
         p.switch(False)
         look_for_updates()
-        shell("logcat -c")
+        shell("logcat -b main -c")
         p.update_works("Store", STORE, LATER)
         until("it says so", lambda: said(rf"own update to {re.escape(LATER)}: DONE"), 60)
         on_guard("after the update by hand")

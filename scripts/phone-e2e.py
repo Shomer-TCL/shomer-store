@@ -250,7 +250,7 @@ class CarScreen:
         global runs
         runs += 1
         self.id = f"r{runs}"
-        shell("setprop debug.shomer.car open; logcat -c")
+        shell("setprop debug.shomer.car open; logcat -b main -c")
         shell(f"nohup am instrument -w -e app {pkg} -e id {self.id} com.shomer.aare.test/net.prototux.aare.CarCheck "
               "</dev/null >/data/local/tmp/car.txt 2>&1 &")
         self.shown = self.said(r"shown (.*)").split(",")

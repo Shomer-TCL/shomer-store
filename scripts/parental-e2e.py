@@ -404,7 +404,7 @@ def in_launcher(pkg):
 def opens(pkg):
     """How often the app says it was opened when started now, or 0 when Android won't start it."""
     shell(f"am force-stop {pkg}")
-    shell("logcat -c")
+    shell("logcat -b main -c")
     answer = shell(f"am start -W -n {pkg}/com.shomer.test.Main")
     time.sleep(1)
     m = re.search(re.escape(pkg) + r" opened (\d+)", shell("logcat -d -s ShomerTest:I"))
@@ -555,7 +555,25 @@ def car(method, app=""):
     return line[0]
 
 
-def prepare(names):
+def keyboard_shown():
+    return "mInputShown=true" in shell("dumpsys input_method")
+
+
+def keyboards_off():
+    """The phone has keys, no keyboard on the screen. Android turns its own on again when it starts and finds none."""
+    def off():
+        for ime in shell("ime list -s").split():
+            shell(f"ime disable {ime}")
+        return not shell("ime list -s").split() and not keyboard_shown()
+    until("no keyboard on the screen", off, 30)
+
+
+def keyboard_on():
+    ime = next(i for i in shell("ime list -a -s").split() if "inputmethod.latin" in i)
+    print(shell(f"settings put secure show_ime_with_hard_keyboard 1; ime enable {ime}; ime set {ime}"), flush=True)
+
+
+def prepare(names, store="app/build/outputs/apk/debug"):
     """The release list, the Store as device owner, and the given test apps, on a screen the phone's size."""
     base.disposable_emulator()
     LIST.extend(r for r in json.loads((APPS / "releases.json").read_text())
@@ -566,13 +584,11 @@ def prepare(names):
     adb("root")
     time.sleep(4)
     adb("wait-for-device")
-    base.install_exact("app/build/outputs/apk/debug")
+    base.install_exact(store)
     for name in names:
         need("Success" in adb("install", str(APPS / f"{name}.apk")), f"{name} put on the phone")
     shell("wm size 240x320; wm density 160; settings put system screen_off_timeout 1800000")
-    # The phone has keys, no keyboard on the screen.
-    for ime in shell("ime list -s").split():
-        shell(f"ime disable {ime}")
+    keyboards_off()
     publish(RADIO, "Radio", "2.0")
 
     without_adb()
@@ -594,12 +610,45 @@ def first_password():
     until("the list", lambda: badge("Parental controls") == "Off")
 
 
+def first_password_with_a_keyboard():
+    """The same with a keyboard on the screen, which leaves the pop-up very little room: the field has to keep its
+    place and the focus, or what is typed is lost."""
+    def box():
+        return next((n for n in ui().iter("node") if n.get("resource-id", "").endswith("/password_field")), None)
+
+    def typed(step):
+        until(f"{step}: the keyboard on the screen", keyboard_shown, 30)
+        time.sleep(1.5)
+        at = box()
+        need(at is not None and at.get("focused") == "true" and keyboard_shown(),
+             f"{step}, with a keyboard on the screen: the field is in view and has the focus {at.get('bounds') if at is not None else ''}")
+        adb("shell", "input", "text", FIRST)
+        time.sleep(1)
+        at = box()
+        need(at is not None and len(text(at)) == len(FIRST), f"{step}, with a keyboard on the screen: every digit arrived")
+        need(keyboard_shown(), f"{step}: the keyboard was there all that time")
+        shot("keyboard-" + step.replace(" ", "-"))
+        key("SOFT_RIGHT")
+
+    keyboard_on()
+    open_controls()
+    until("the first hint", lambda: visible("At least 4 digits or letters"))
+    typed("new password")
+    until("the second time", lambda: visible("The same password once more."))
+    typed("once more")
+    until("the explanation", lambda: visible("How it works"))
+    keyboards_off()
+    key("BACK")
+    until("the list", lambda: badge("Parental controls") == "Off")
+
+
 def restart():
     shell("setprop sys.boot_completed 0; stop; sleep 2; start", wait=240)
     until("Android is up again", lambda: shell("getprop sys.boot_completed", wait=180).strip() == "1", 180)
     time.sleep(15)
     key("WAKEUP")
     shell("wm size 240x320; wm density 160; wm dismiss-keyguard")
+    keyboards_off()
     time.sleep(3)
 
 
