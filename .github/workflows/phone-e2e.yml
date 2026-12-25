@@ -84,6 +84,9 @@ jobs:
           (cd others/contacts && bash "$retry" --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g :app:assembleFossRelease)
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android \
             --out phone-apks/contacts.apk others/contacts/app/build/outputs/apk/foss/release/*.apk
+          for r in . others/shomer-launcher others/shomer-settings others/AARE others/contacts; do
+            echo "BUILT FROM: $r $(git -C "$r" log -1 --format='%h %s')"
+          done
           for f in phone-apks/*.apk app/build/outputs/apk/debug/*.apk; do
             "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$f" | grep -i c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8
           done

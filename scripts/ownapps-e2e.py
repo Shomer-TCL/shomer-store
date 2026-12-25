@@ -1,6 +1,7 @@
 """Messages, Camera and Car blocked by the parental controls, with the real apps as they were released.
 "store": the Store alone beside them, signed with a throwaway key as an ordinary app, so it can only suspend Messages.
-"phone": with our Launcher, Settings and Car, all signed as the phone's own apps are, so its screens go off as well.
+"phone": with our Launcher, Settings, Car and Contacts from their full-parental branches, all signed as the phone's own
+apps are, so its screens go off as well.
 Texts come in through the emulator's own radio. Uses the helpers of phone-e2e.py and parental-e2e.py."""
 import importlib.util
 import pathlib
