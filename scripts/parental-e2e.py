@@ -570,13 +570,28 @@ def keyboard_shown():
     return state["open"] and state["drawn"]
 
 
-def keyboards(what, change, right, seconds=30):
-    """Changes the keyboards and waits until Android has it so; says what it saw when that never comes."""
-    print(shell(change).strip(), flush=True)
+def keyboards(what, change, right, seconds=60):
+    """Changes the keyboards until Android has it so and keeps it for 3 seconds: soon after a start it can still go
+    over its list and turn its own on again. Says what it saw when that never comes."""
+    tries, seen = 0, []
+
+    def so():
+        nonlocal tries
+        if not right(keyboard_state()):
+            tries += 1
+            shell(change)
+            time.sleep(1)
+        state = keyboard_state()
+        if right(state):
+            time.sleep(3)
+            state = keyboard_state()
+        seen.append(state)
+        return right(state)
     try:
-        until(what, lambda: right(keyboard_state()), seconds)
+        until(what, so, seconds)
     except RuntimeError as e:
-        raise RuntimeError(f"{e}; seen: {keyboard_state()}") from None
+        raise RuntimeError(f"{e}; tries: {tries}; seen: {seen[-3:]}") from None
+    print(f"{what}, after {tries} tries: {seen[-1]}", flush=True)
 
 
 def keyboards_off():
