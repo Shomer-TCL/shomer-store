@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.PersistableBundle
 import android.util.Log
 
 /**
@@ -25,7 +24,6 @@ import android.util.Log
 internal object MessagesBlock {
     private const val TAG = "ShomerParental"
     private const val PKG = ParentalState.MESSAGES
-    private const val SAYS = "Messages is blocked by parental controls. New texts are kept."
 
     private fun maySwitch(c: Context) =
         c.checkSelfPermission(android.Manifest.permission.CHANGE_COMPONENT_ENABLED_STATE) == PackageManager.PERMISSION_GRANTED
@@ -50,7 +48,7 @@ internal object MessagesBlock {
     fun isTouched(c: Context): Boolean = suspended(c) || maySwitch(c) && screens(c).any { off(c, it) }
 
     fun hold(c: Context): Boolean {
-        if (!suspended(c) && !bySystem(c, true)) byOwner(c, true)
+        if (!suspended(c)) suspend(c, true)
         // One look for all, and Messages keeps running: it may be saving a text this moment.
         if (maySwitch(c)) for (s in screens(c)) if (!off(c, s)) switch(c, s, PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
         return isHeld(c)
@@ -58,9 +56,7 @@ internal object MessagesBlock {
 
     fun release(c: Context): Boolean {
         if (maySwitch(c)) for (s in screens(c)) if (off(c, s)) switch(c, s, PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
-        // Android counts the two ways apart, so both are taken back.
-        if (suspended(c)) bySystem(c, false)
-        if (suspended(c)) byOwner(c, false)
+        if (suspended(c)) suspend(c, false)
         return !isTouched(c)
     }
 
@@ -68,21 +64,12 @@ internal object MessagesBlock {
         c.packageManager.setComponentEnabledSetting(screen, state, PackageManager.DONT_KILL_APP)
     }.onFailure { Log.w(TAG, "screen ${screen.shortClassName}", it) }
 
-    /** With our own words on the screen that comes up instead. For apps with the phone's own key; others use [byOwner]. */
-    private fun bySystem(c: Context, on: Boolean): Boolean = runCatching {
-        val info = Class.forName("android.content.pm.SuspendDialogInfo")
-        val builder = Class.forName("android.content.pm.SuspendDialogInfo\$Builder")
-        val says = if (!on) null else builder.getConstructor().newInstance().let {
-            builder.getMethod("setMessage", String::class.java).invoke(it, SAYS)
-            builder.getMethod("build").invoke(it)
-        }
-        val left = PackageManager::class.java.getMethod("setPackagesSuspended", Array<String>::class.java, Boolean::class.javaPrimitiveType,
-            PersistableBundle::class.java, PersistableBundle::class.java, info)
-            .invoke(c.packageManager, arrayOf(PKG), on, null, null, says) as Array<*>
-        left.isEmpty()
-    }.getOrElse { Log.i(TAG, "suspend=$on without our own words: ${it.cause ?: it}"); false }
-
-    private fun byOwner(c: Context, on: Boolean): Boolean = runCatching {
+    /**
+     * As the phone's owner. PackageManager has a call of its own that shows our words instead, but Android drops
+     * what it did at the next setUninstallBlocked (DevicePolicyManagerService does), and every sweep does that.
+     */
+    private fun suspend(c: Context, on: Boolean): Boolean = runCatching {
         c.getSystemService(DevicePolicyManager::class.java).setPackagesSuspended(Policy(c).admin, arrayOf(PKG), on).isEmpty()
+            .also { if (!it) Log.w(TAG, "suspend=$on: Android refused") }
     }.getOrElse { Log.w(TAG, "suspend=$on", it); false }
 }

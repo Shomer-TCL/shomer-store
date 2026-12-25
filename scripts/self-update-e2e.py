@@ -1,5 +1,5 @@
 """The Store updating itself on Android 11: in /system like on the ROM, not persistent, device owner, controls on.
-Needs an emulator with a writable /system. Uses the helpers and small test apps of parental-e2e.py."""
+Needs an emulator with a writable /system. Uses the helpers and small test apps of parental-e2e.py and the released Messages and Camera of ownapps-e2e.py."""
 import functools
 import http.server
 import importlib.util
@@ -10,9 +10,11 @@ import subprocess
 import threading
 import time
 
-spec = importlib.util.spec_from_file_location("parental", pathlib.Path(__file__).with_name("parental-e2e.py"))
-p = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(p)
+spec = importlib.util.spec_from_file_location("own", pathlib.Path(__file__).with_name("ownapps-e2e.py"))
+own = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(own)
+own.phone = True   # in /system the Store may switch off the screens of Messages, as on the phone
+p = own.p
 need, part, until, shell, version = p.need, p.part, p.until, p.shell, p.version
 STORE, GAMES, RADIO, MAPS, CAR = p.STORE, p.GAMES, p.RADIO, p.MAPS, p.CAR
 NEXT, LATER = "9.0.1", "9.0.2"
@@ -55,6 +57,12 @@ def job():
 
 def said(what):
     return re.search(what, shell("logcat -d -s ShomerUpdater:V"))
+
+
+def ours_blocked(why):
+    """Messages and Camera, blocked from the start."""
+    own.messages_blocked(why, ways=False)
+    need(p.hidden(own.CAMERA) and not p.in_launcher(own.CAMERA), f"{why}: Camera is hidden")
 
 
 def look_for_updates():
@@ -102,6 +110,7 @@ def main():
         need("Success" in p.adb("install", str(p.APPS / f"{name}.apk")), f"{name} put on the phone")
     shell("wm size 240x320; wm density 160; settings put system screen_off_timeout 1800000")
     p.keyboards_off()
+    own.before()
     print(p.adb("remount", check=False), flush=True)
     p.without_adb()
     p.own_the_phone(slowly=True)
@@ -118,8 +127,11 @@ def main():
     p.first_password_with_a_keyboard()
     p.choose("Games", "Blocked", "Blocked")
     p.choose("Maps", "Only in the car", "Car only")
+    p.choose("Messages", "Blocked", "Blocked", car=False)
+    p.choose("Camera", "Blocked", "Blocked", car=False)
     p.switch(True)
     p.blocked(GAMES, "Blocked")
+    ours_blocked("Blocked")
 
     with part("an ordinary update of the Store stays off with the controls on"):
         p.publish(STORE, "Store", NEXT)
@@ -150,6 +162,11 @@ def main():
         p.car("car_closed")
         p.blocked(MAPS, "Only in the car, after the car closed")
 
+    with part("Car is blocked too"):
+        p.open_controls(p.FIRST)
+        p.choose("Car", "Blocked", "Blocked", car=False)
+        until("Car hidden", lambda: p.hidden(CAR), 30)
+
     with part("the Store updates itself"):
         p.adb("push", str(p.APPS / f"{RADIO}-2.0.apk"), "/data/local/tmp/radio.apk")
         p.while_on("the update")
@@ -177,6 +194,8 @@ def main():
         need(f"Store {NEXT}" in saved, "the result was not lost with the old process")
         p.blocked(GAMES, "Blocked, after the Store updated itself")
         p.blocked(MAPS, "Only in the car, after the Store updated itself")
+        ours_blocked("after the Store updated itself")
+        need(p.hidden(CAR), "Car blocked, after the Store updated itself")
         p.store()
         p.shot("60-after-self-update")
 
@@ -205,7 +224,10 @@ def main():
         on_guard("after the update by hand")
         need(p.opens(GAMES) > 0, "off: the blocked app opens again")
         p.open_controls(p.FIRST)
-        need(p.state("Games") == "Blocked", "the choices are kept")
+        need(all(p.state(n) == "Blocked" for n in ("Games", "Messages", "Camera", "Car")), "the choices are kept")
+        own.messages_there("off")
+        need(not p.hidden(own.CAMERA) and not p.hidden(CAR), "off: Camera and Car are back")
+        p.open_controls(p.FIRST)
         p.go("Parental controls")
         p.switch(True)
         p.blocked(GAMES, "Blocked again")
@@ -215,6 +237,13 @@ def main():
         need(version(STORE) == LATER, "the updated Store stays after a restart")
         on_guard("after the restart")
         p.blocked(GAMES, "Blocked, after the restart")
+        ours_blocked("after the restart")
+        need(p.hidden(CAR), "Car blocked, after the restart")
+        p.open_controls(p.FIRST)
+        for name in ("Messages", "Camera", "Car"):
+            p.choose(name, "Allowed", "Allowed", car=False)
+        own.messages_there("allowed again")
+        need(not p.hidden(own.CAMERA) and p.in_launcher(own.CAMERA) and not p.hidden(CAR), "allowed again: Camera and Car are back")
         p.store()
         p.shot("61-after-restart")
 

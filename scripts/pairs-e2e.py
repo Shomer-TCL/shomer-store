@@ -1,20 +1,22 @@
 """One new app beside one released one, as phones have them while updates arrive: Home 0.1.6 with this Store
 ("old-home"), or the new Home with Store 0.1.4 ("old-store"). Nothing may crash, and what is blocked must not show or
-open on Home. All real apps, signed alike with the emulator's public platform key. Uses the helpers of phone-e2e.py."""
+open on Home. All real apps, signed alike with the emulator's public platform key. Uses the helpers of phone-e2e.py and ownapps-e2e.py."""
 import importlib.util
 import pathlib
 import re
 import sys
 import time
 
-spec = importlib.util.spec_from_file_location("q", pathlib.Path(__file__).with_name("phone-e2e.py"))
-q = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(q)
+spec = importlib.util.spec_from_file_location("own", pathlib.Path(__file__).with_name("ownapps-e2e.py"))
+own = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(own)
+own.phone = True
+q = own.q
 p = q.p
 adb, shell, key, until, need = p.adb, p.shell, p.key, p.until, p.need
 GAMES, RADIO, NOTES, STORE, LAUNCHER = p.GAMES, p.RADIO, q.NOTES, p.STORE, q.LAUNCHER
 OLD_HOME, OLD_STORE = "0.1.6", "0.1.4"
-BLOCKED = {"Games", "Notes"}
+BLOCKED = {"Games", "Notes", "Camera"}
 pair = ""
 
 
@@ -56,8 +58,36 @@ def everything_back():
 
 # ---- this Store, which hides blocked apps through Android ---------------------------------------------------
 
+def old_home_and_messages(why):
+    """Home 0.1.6 doesn't know that Messages can be blocked, and is no part of what keeps it shut. What it still shows is told here."""
+    own.messages_blocked(why, ways=False)
+    q.home()
+    shot("messages-home")
+    front = q.seen(LAUNCHER)
+    names = q.drawer()
+    shot("messages-apps")
+    notes = q.alerts()
+    shot("messages-alerts")
+    print(f"SEEN: {why}, Home {OLD_HOME}: its first screen {front}; Messages in Apps: {'Messages' in names}; Alerts: {notes}", flush=True)
+    key("HOME")
+    key("ENVELOPE")
+    own.shut_out(f"{why}: the Messages key on Home {OLD_HOME}", "pair-messages-key")
+    if "While blocked" in notes:
+        q.home()
+        key("SOFT_LEFT")
+        time.sleep(2)
+        rows = [t for t in q.seen(LAUNCHER) if "While blocked" in t or "Messages" in t]
+        print("its rows:", rows, flush=True)
+        q.walk(LAUNCHER, rows[0])
+        shot("messages-alert-chosen")
+        key("DPAD_CENTER")
+        print("SEEN: the alert opened gives:", own.shut_out(f"{why}: the alert on Home {OLD_HOME}", "pair-messages-alert"), flush=True)
+
+
 def with_this_store():
     p.first_password()
+    p.choose("Messages", "Blocked", "Blocked", car=False)
+    p.choose("Camera", "Blocked", "Blocked", car=False)
     p.choose("Games", "Blocked", "Blocked")
     p.choose("Notes", "Blocked", "Blocked")
     p.switch(True)
@@ -68,10 +98,16 @@ def with_this_store():
         kept_off(when)
         if when == "on":
             alerts_kept_off(when)
+        with p.part(f"Messages, {when}"):
+            old_home_and_messages(when)
+        if when == "on":
             p.restart()
     p.open_controls(p.FIRST)
     p.switch(False)
     everything_back()
+    own.messages_there("off")
+    need("Messages" in q.drawer(), f"off: Home {OLD_HOME} shows Messages")
+    shot("messages-back")
 
 
 # ---- Store 0.1.4 as released, with its own screens. It only tells Home what is blocked -----------------------
@@ -129,6 +165,14 @@ def with_old_store():
     old_list()
     old_choose("Games")
     old_choose("Notes")
+    old_choose("Camera")
+    rows = []
+    while (now := p.focused()) not in rows:
+        rows.append(now)
+        key("DPAD_DOWN")
+        time.sleep(0.25)
+    key(*["DPAD_UP"] * 30)
+    print(f"SEEN: Store {OLD_STORE} offers below that: {rows}", flush=True)
     p.pick("Controls off")
     until("its switch", lambda: "Controls on" in p.titles(), 20)
     shot("store-on")
@@ -158,7 +202,7 @@ def main():
     launcher = f"pair-apks/launcher-{OLD_HOME}.apk" if old_home else "phone-apks/launcher.apk"
     need("Success" in adb("install", "-t", "-g", launcher), f"{launcher} put on the phone")
     p.prepare((f"{GAMES}-1.0", f"{RADIO}-1.0", f"{NOTES}-1.0"), "app/build/outputs/apk/debug" if old_home else "pair-apks/store",
-              old_store=not old_home)
+              old_store=not old_home, before=own.before)
     home, store = p.version(LAUNCHER), p.version(STORE)
     print(f"PAIR: Home {home} with Store {store}", flush=True)
     need((home == OLD_HOME) == old_home and (store == OLD_STORE) != old_home and home and store, "one of the two is the released one, the other is new")
@@ -173,7 +217,7 @@ def main():
 
     with_this_store() if old_home else with_old_store()
 
-    for pkg in (STORE, LAUNCHER, GAMES, RADIO, NOTES):
+    for pkg in (STORE, LAUNCHER, GAMES, RADIO, NOTES, own.MESSAGES, own.CAMERA):
         p.base.check_crash(pkg)
     p.ok("no crash of Home, the Store or the test apps, from the start to here")
     p.finish()

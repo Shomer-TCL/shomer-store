@@ -20,7 +20,6 @@ STOCK = ("com.android.messaging", "com.android.camera2")   # the ROM has neither
 FRIEND, OTHER = "2025550111", "2025550107"
 WHITELIST = "2580"
 DRAFT = "ShomerSyntheticDraft"
-SAYS = "Messages is blocked by parental controls. New texts are kept."
 phone = False   # the mode
 
 
@@ -42,6 +41,25 @@ def tap(what):
         raise RuntimeError(f"nothing called {what} to tap: {seen_text()}")
     p.base.tap_node(hit)
     time.sleep(1.5)
+
+
+def inside(node):
+    return " ".join(q.name(n) for n in node.iter("node") if q.name(n))
+
+
+def press(what, downs=12):
+    """Goes down with the D-pad to what has this text and presses OK, as on the phone, which has no touch screen to speak of."""
+    seen = []
+    for _ in range(downs):
+        at = next((n for n in ui().iter("node") if n.get("focused") == "true"), None)
+        seen.append(inside(at) if at is not None else "nothing")
+        if re.search(what, seen[-1]):
+            key("DPAD_CENTER")
+            time.sleep(1.5)
+            return
+        key("DPAD_DOWN")
+        time.sleep(0.4)
+    raise RuntimeError(f"the D-pad finds no {what}: {seen}; on the screen: {seen_text()}")
 
 
 def in_front():
@@ -153,8 +171,12 @@ def whitelist_lock():
 
 
 def compose(body, to=OTHER):
-    shell(f"am start -W -a android.intent.action.SENDTO -d 'smsto:{to}?body={body}' -p {MESSAGES}")
-    until("the text being written", lambda: any(q.name(n) == body for n in ui().iter("node")), 40)
+    """Writes a text in the chat with this number, with keys."""
+    shell(f"am start -W -a android.intent.action.SENDTO -d smsto:{to} -p {MESSAGES}")
+    until("the chat", lambda: "ThreadActivity" in in_front(), 40)
+    time.sleep(2)
+    adb("shell", "input", "text", body)
+    until("the text being written", lambda: any(q.name(n) == body for n in ui().iter("node")), 20)
 
 
 kept = {}
@@ -168,7 +190,11 @@ def messages_before():
     until("its notification", lambda: False in cards(), 30)
     time.sleep(2)
     need("Before the block" in shade("messages-before-shade"), "before: its notification is in the shade")
-    need(alarms() > 0, "before: and it made a sound")
+    try:
+        until("the sound", lambda: alarms() > 0, 20)
+        p.ok("before: and it made a sound")
+    except RuntimeError:
+        p.fail("before: and it made a sound: " + shell("logcat -b events -d | grep notification_ | tail -8"))
     whitelist_screen()
     until("the new whitelist password", lambda: "New password" in seen_text(), 30)
     type_there(WHITELIST)
@@ -184,7 +210,7 @@ def messages_before():
     messages_list()   # in the recent apps
     # Another app's screen, with a text of Messages begun on top of it. An ordinary app's Store can't close that one.
     shell(f"am start -W -n {RADIO}/com.shomer.test.Main --es sms smsto:{OTHER}")
-    until("a text begun from another app", lambda: "ComposeActivity" in in_front(), 30)
+    until("a text begun from another app", lambda: MESSAGES + "/" in in_front(), 30)
     need(any(MESSAGES in line for line in recents()), "before: Messages is among the recent apps")
     if not phone:
         key("BACK")
@@ -193,6 +219,19 @@ def messages_before():
         time.sleep(1)
         print("SEEN: left open in another app:", screens(MESSAGES), flush=True)
     key("HOME")
+
+
+def android_has(pkg):
+    """Android's own line about this app for the phone's user, and the screens that are switched off."""
+    state = shell(f"dumpsys package {pkg}")
+    state = state[state.index("Packages:"):]
+    user = re.search(r"User 0: .*(?:installed|suspended)=.*", state)
+    off = re.search(r"disabledComponents:((?:\s+\S+\.\S+(?=\n|$))+)", state)
+    return user.group(0) if user else "", " ".join(off.group(1).split()) if off else ""
+
+
+def store_said():
+    return " / ".join(shell("logcat -d -s ShomerParental:V ShomerStore:W").splitlines()[1:][-6:])
 
 
 def recents():
@@ -226,14 +265,16 @@ def shut_out(why, name=None):
 
 def messages_blocked(why, ways=True):
     p.while_on(why)
-    state = shell(f"dumpsys package {MESSAGES}")
-    user = re.search(r"User 0:.*", state).group(0)
+    print("the Store said:", store_said(), flush=True)
+    user, off = android_has(MESSAGES)
     need("suspended=true" in user and "hidden=false" in user, f"{why}: Android holds Messages back, but it is there: {user}")
+    if phone:
+        need(".ui." in off, f"{why}: and its screens are off, among them {off}")
     need(texts_go_to_messages(), f"{why}: it still is the app that takes the texts")
     alarms(anew=True)
     text = f"While blocked, {why}"
     need(send(text), f"{why}: a text that arrives now is saved")
-    time.sleep(4)
+    time.sleep(10)
     now = cards()
     need(now and all(x is True for x in now), f"{why}: Android hides every notification of Messages ({len(now)} of them)")
     need(alarms() == 0, f"{why}: no sound")
@@ -251,33 +292,42 @@ def messages_blocked(why, ways=True):
         shut_out(f"{why}: the Messages key", "messages-way-key")
 
 
-def messages_from_contacts_and_phone():
-    """The two apps that offer to send a text."""
-    shell(f"am start -W -a android.intent.action.VIEW -d {friend_uri()} -p {CONTACTS}")
-    until("the contact", lambda: "Friend" in seen_text(), 40)
+def messages_from_contacts_and_phone(blocked):
+    """The two apps that offer to send a text. Not blocked: it does open, so what is pressed here is the right thing."""
+    def came(app, name):
+        if blocked:
+            shut_out(f"sending a text from {app}", name)
+            return
+        try:
+            until("Messages", lambda: MESSAGES + "/" in in_front(), 15)
+            p.ok(f"before: sending a text from {app} opens Messages")
+        except RuntimeError:
+            p.fail(f"before: sending a text from {app} opens Messages; in front {in_front()}: {seen_text()[:160]}")
+        key("HOME")
+        time.sleep(1)
+    when = "blocked" if blocked else "allowed"
+    contact_page()
     shot("contacts-page")
-    tap("dpad_row_sms")
-    time.sleep(1)
-    shut_out("sending a text from Contacts", "messages-from-contacts")
+    press("Send SMS")
+    came("Contacts", f"messages-from-contacts-{when}")
     p.base.check_crash(CONTACTS)
     shell(f"am start -W -a android.intent.action.DIAL -d tel:{FRIEND} -p {PHONE}")
     until("the number in Phone", lambda: PHONE in in_front(), 40)
     time.sleep(2)
-    shot("phone-dialpad")
     key("MENU")
     time.sleep(1.5)
     shot("phone-menu")
-    tap(r"(?i)(send|new) (sms|text|message|text message)|(?i:message|text)")
-    shut_out("sending a text from Phone", "messages-from-phone")
+    tap("Send SMS")
+    came("Phone", f"messages-from-phone-{when}")
     p.base.check_crash(PHONE)
 
 
-def messages_back(why):
-    state = shell(f"dumpsys package {MESSAGES}")
-    user = re.search(r"User 0:.*", state).group(0)
+def messages_there(why):
+    """Messages as before the block, with every text that came meanwhile."""
+    print("the Store said:", store_said(), flush=True)
+    user, off = android_has(MESSAGES)
     need("suspended=false" in user and "hidden=false" in user, f"{why}: Android holds nothing back: {user}")
-    off = re.search(r"disabledComponents:\s*(\S+)", state[state.index("User 0:"):])
-    need(not off, f"{why}: every screen of Messages is back {off.group(0) if off else ''}")
+    need(not off, f"{why}: every screen of Messages is back {off}")
     need(p.in_launcher(MESSAGES), f"{why}: it is among the launcher's apps")
     need(texts_go_to_messages(), f"{why}: it is still the app that takes the texts")
     now = shade("messages-back-shade")
@@ -287,6 +337,10 @@ def messages_back(why):
     need(kept["texts"][-1] in listed, f"{why}: the list shows the last text that came meanwhile: {listed[:300]}")
     everything = saved_texts()
     need(all(t in everything for t in kept["texts"]), f"{why}: all {len(kept['texts'])} texts that came meanwhile are there")
+
+
+def messages_back(why):
+    messages_there(why)
     need(set(kept["drafts"]) <= set(drafts()), f"{why}: the draft is there {drafts()}")
     need(whitelist_lock() == kept["lock"], f"{why}: the whitelist password is unchanged")
     whitelist_screen()
@@ -305,6 +359,12 @@ def messages_back(why):
 def friend_uri():
     m = re.search(r"_id=(\d+)", shell("content query --uri content://com.android.contacts/contacts --projection _id --where \"display_name='Friend'\""))
     return f"content://com.android.contacts/contacts/{m.group(1)}"
+
+
+def contact_page():
+    shell(f"am start -W -f 0x10008000 -a android.intent.action.VIEW -d {friend_uri()} -p {CONTACTS}")
+    until("the contact", lambda: "Send SMS" in seen_text(), 40)
+    time.sleep(1)
 
 
 def make_friend():
@@ -354,9 +414,10 @@ def photo_in_messages(why):
     compose("KeepThis", "2025550123")
     key("SOFT_LEFT")
     time.sleep(1.5)
-    tap("Attach")
-    tap("Camera")
-    tap("Photo")
+    press("^Attach$")
+    press("^Camera$")
+    shot("camera-from-messages-choice")
+    press("^Photo$")
     time.sleep(2)
     shot("camera-from-messages")
     need("No camera app found on this phone" in seen_text(), f"{why}: Messages says there is no camera: {seen_text()[:200]}")
@@ -366,17 +427,20 @@ def photo_in_messages(why):
         key("BACK")
     time.sleep(1)
     shot("camera-from-messages-after")
-    need("ComposeActivity" in in_front() and "KeepThis" in seen_text(), f"{why}: and the text being written is still there: {seen_text()[:200]}")
+    need("ThreadActivity" in in_front() and "KeepThis" in seen_text(), f"{why}: and the text being written is still there: {seen_text()[:200]}")
     key("HOME")
     p.base.check_crash(MESSAGES)
 
 
 def photo_in_contacts(why):
-    shell(f"am start -W -a android.intent.action.EDIT -d {friend_uri()} -p {CONTACTS}")
-    until("the contact's form", lambda: "Friend" in seen_text(), 40)
+    contact_page()
+    press("Edit contact")
+    until("the contact's form", lambda: "EditContactActivity" in in_front(), 40)
+    time.sleep(2)
+    shot("contacts-form")
     tap("contact_photo")
     shot("contacts-photo-choice")
-    tap("(?i)take photo|take a photo|camera")
+    press("(?i)take photo|take a photo")
     shot("camera-from-contacts")
     need(CONTACTS + "/" in in_front() and "Friend" in seen_text(), f"{why}: Contacts stays on its form, the name is still in it: {in_front()} {seen_text()[:200]}")
     key("HOME")
@@ -532,6 +596,7 @@ def main():
         p.prepare((f"{GAMES}-1.0", f"{RADIO}-1.0", f"{MAPS}-1.0", f"{CAR}-9.9"), slowly=True, before=before)
     make_friend()
     with part("before any block"):
+        messages_from_contacts_and_phone(False)
         messages_before()
         camera_opens("before")
         if phone:
@@ -552,7 +617,7 @@ def main():
         choose_all("Blocked")
         messages_blocked("on")
     with part("a text from Contacts and Phone"):
-        messages_from_contacts_and_phone()
+        messages_from_contacts_and_phone(True)
     with part("Camera blocked"):
         camera_blocked("on")
         photo_in_contacts("on")

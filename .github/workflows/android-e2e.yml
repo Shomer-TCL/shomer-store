@@ -58,6 +58,7 @@ jobs:
         run: |
           bash scripts/testapps/build.sh testapps-out
           bash scripts/testapps/released.sh testapps-out
+          mkdir -p smoke-out
           curl -fsS -H "Authorization: Bearer $TOKEN" \
             'https://api.github.com/repos/Shomer-TCL/releases/releases?per_page=100' > testapps-out/releases.json
       - name: Allow runner group to use KVM
