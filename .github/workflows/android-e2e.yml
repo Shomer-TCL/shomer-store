@@ -7,6 +7,10 @@ on:
         description: Only the restart and the keyboard, not the long checks
         type: boolean
         default: false
+      self_update:
+        description: Only the Store updating itself
+        type: boolean
+        default: false
   push:
     branches: [main, 'store-*', full-parental]
     paths:
@@ -96,7 +100,7 @@ jobs:
             --ks "$RUNNER_TEMP/other.jks" --ks-pass pass:android \
             --out testapps-out/com.shomer.store-9.0.1-otherkey.apk testapps-out/com.shomer.store-9.0.1.apk
       - name: Verify safe offline startup and owner status on Android 11
-        if: ${{ !inputs.short }}
+        if: ${{ !inputs.short && !inputs.self_update }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 30
@@ -106,7 +110,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: python3 scripts/android-e2e.py && python3 scripts/parental-state-e2e.py && python3 scripts/upgrade-e2e.py
       - name: Parental controls with the Store as device owner on Android 11
-        if: ${{ !cancelled() && !inputs.short && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.short && !inputs.self_update && steps.build.outcome == 'success' }}
         timeout-minutes: 45
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:

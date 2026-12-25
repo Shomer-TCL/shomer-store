@@ -681,6 +681,31 @@ def first_password_with_a_keyboard():
     until("the list", lambda: badge("Parental controls") == "Off")
 
 
+def names_down():
+    """Every name in the open list, from the first row down to the last, one press at a time."""
+    names = []
+    go("Parental controls")
+    while (now := focused()) not in names:
+        names.append(now)
+        key("DPAD_DOWN")
+        time.sleep(0.25)
+    return names
+
+
+def ring_stays_on_its_app():
+    """The list grows above the ring while it is open: the keyboard was in use when the list was made, so it was not
+    offered, and is offered when the list is made again after the first choice. The ring has to stay on its app."""
+    keyboard = [n for n in names_down() if "Keyboard" in n]
+    need(not keyboard, "the keyboard in use is not in the list yet")
+    for name, choice, chip in (("Games", "Blocked", "Blocked"), ("Maps", "Only in the car", "Car only")):
+        choose(name, choice, chip)
+        need(focused() == name, f"after a choice the ring is still on {name}")
+        shot(f"ring-{name.lower()}")
+    names = names_down()
+    keyboard = [n for n in names if "Keyboard" in n]
+    need(len(keyboard) == 1 and names.index(keyboard[0]) < names.index("Games"), f"the list grew above it meanwhile: {names}")
+
+
 def restart():
     shell("setprop sys.boot_completed 0; stop; sleep 2; start", wait=240)
     until("Android is up again", lambda: shell("getprop sys.boot_completed", wait=180).strip() == "1", 180)
@@ -693,8 +718,8 @@ def restart():
 
 def link():
     """The short run: the way the checks talk to the emulator, before and after the Store turns debugging off and after
-    a restart, and the keyboard on and off."""
-    prepare(())
+    a restart, the keyboard on and off, and the first choices after that."""
+    prepare((f"{GAMES}-1.0", f"{RADIO}-1.0", f"{MAPS}-1.0", f"{CAR}-9.9"))
     need(shell("settings get global adb_enabled").strip() == "0", "the Store has turned USB debugging off")
     print("adbd:", shell("getprop init.svc.adbd").strip(), "| adb devices:", host("adb", "devices").splitlines()[1:], flush=True)
     for again in ("", " after a restart"):
@@ -714,8 +739,14 @@ def link():
             need("DISALLOW_DEBUGGING_FEATURES" in answer, f"Android refuses the ime command while the Store owns the phone: {answer}")
     first_password_with_a_keyboard()
     ok("the first password, with a keyboard on the screen after a restart")
+    ring_stays_on_its_app()
+    switch(True)
+    blocked(GAMES, "Blocked")
+    blocked(MAPS, "Only in the car")
     restart()
     need(not keyboard_shown(), "and none on the screen after another restart")
+    base.check_crash(STORE)
+    finish()
     print("PASS: the link.")
 
 
