@@ -10,7 +10,7 @@ import time
 spec = importlib.util.spec_from_file_location("own", pathlib.Path(__file__).with_name("ownapps-e2e.py"))
 own = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(own)
-own.phone = True
+own.phone = own.our_contacts = True
 q = own.q
 p = q.p
 adb, shell, key, until, need = p.adb, p.shell, p.key, p.until, p.need

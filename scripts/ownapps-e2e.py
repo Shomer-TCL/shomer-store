@@ -21,6 +21,7 @@ FRIEND, OTHER = "2025550111", "2025550107"
 WHITELIST = "2580"
 DRAFT = "ShomerSyntheticDraft"
 phone = False   # the mode
+our_contacts = False   # Contacts from its full-parental branch (phone-apks/contacts.apk), not the released one
 
 
 def shot(name):
@@ -53,6 +54,8 @@ def press(what, steps=12):
     seen = []
     for n in range(2 * steps):
         at = next((n for n in ui().iter("node") if n.get("focused") == "true"), None)
+        if at is not None and at.get("class") == "android.widget.ListView":   # the ring is on the list, the row is the selected one
+            at = next((n for n in at.iter("node") if n.get("selected") == "true"), at)
         seen.append(inside(at) if at is not None else "nothing")
         if re.search(what, seen[-1]):
             key("DPAD_CENTER")
@@ -76,7 +79,7 @@ def screens(pkg):
 
 def before():
     for pkg, v in RELEASED.items():
-        own = pkg == CONTACTS and phone   # the one that goes with this Store, built like a release
+        own = pkg == CONTACTS and our_contacts   # built like a release
         apk = pathlib.Path("phone-apks/contacts.apk") if own else p.APPS / f"{pkg}-{v}.apk"
         need("Success" in adb("install", "-g", str(apk), wait=180), f"{pkg} {p.version(pkg)}, {'from its full-parental branch' if own else 'as released'}, put on the phone")
     for pkg in STOCK:
@@ -454,7 +457,7 @@ def photo_in_contacts(why):
     crashes by itself when one with only a number is changed.)"""
     shell(f"am start -W -f 0x10008000 -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact --es name KeepName -p {CONTACTS}")
     photo_in_form(f"{why}, a new contact", "KeepName")
-    if phone:
+    if our_contacts:
         contact_page()
         press("^Edit contact$", 25)
         until("the form", lambda: "EditContactActivity" in in_front(), 40)
@@ -701,7 +704,7 @@ def main():
 if __name__ == "__main__":
     mode, = sys.argv[1:]
     assert mode in ("store", "phone"), mode
-    phone = mode == "phone"
+    phone = our_contacts = mode == "phone"
     p.OUT.mkdir(exist_ok=True)
     try:
         main()
