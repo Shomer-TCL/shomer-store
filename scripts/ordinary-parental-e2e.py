@@ -1,8 +1,11 @@
 """Run only the ordinary Store state contract on the disposable emulator left by base smoke test."""
-import pathlib
-import subprocess
-import sys
-import android_e2e as base
+import importlib.util
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("android_e2e", Path(__file__).with_name("android-e2e.py"))
+assert spec is not None and spec.loader is not None
+base = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(base)
 
 def main():
     base.disposable_emulator()
