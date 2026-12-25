@@ -30,7 +30,7 @@ class Policy(private val context: Context) {
     fun setInstallsBlocked(blocked: Boolean): Boolean {
         if (!isDeviceOwner) return false
         // Attempt every restriction, even if an earlier write was refused.
-        return installRestrictions.map { restrict(it, blocked) }.all { it }
+        return writeOrder(installRestrictions, blocked).map { restrict(it, blocked) }.all { it }
     }
 
     fun setDebuggingBlocked(blocked: Boolean): Boolean {
@@ -160,5 +160,10 @@ class Policy(private val context: Context) {
         false
     }
 
-    companion object { private const val TAG = "ShomerStore" }
+    companion object {
+        private const val TAG = "ShomerStore"
+
+        /** The first one alone refuses every install: it goes on first and comes off last, so installs are open as briefly as can be. */
+        internal fun writeOrder(restrictions: List<String>, blocked: Boolean) = if (blocked) restrictions else restrictions.asReversed()
+    }
 }
