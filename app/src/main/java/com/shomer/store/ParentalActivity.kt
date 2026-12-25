@@ -67,9 +67,10 @@ class ParentalActivity : ListScreen() {
                 return@run
             }
             val (apps, gone, fixed) = found
+            val held = pages.getOrNull(focusedPosition() - 1)?.pkg
             pages = apps + gone
             always = fixed.joinToString(", ")
-            draw()
+            draw(held)
         }
     }
 
@@ -77,7 +78,8 @@ class ParentalActivity : ListScreen() {
     private fun listed(pkg: String, launchable: Set<String>) =
         pkg in Parental.recorded(this) || pkg in launchable && Parental.blockable(this, pkg)
 
-    private fun draw() {
+    /** [held]: the app the ring is on. It stays there when apps came or went meanwhile, or the next OK would be for another app. */
+    private fun draw(held: String?) {
         val on = Parental.isOn(this)
         setStatus(if (!on && pages.any { it.choice != Choice.ALLOWED }) "Off: nothing is blocked now. Your choices are kept." else null)
         val rows = mutableListOf(Row(
@@ -91,7 +93,8 @@ class ParentalActivity : ListScreen() {
                 app.choice.chip, onClick = { choose(app) })
         }
         if (always.isNotEmpty()) rows += Row("Always allowed", "$always. The phone needs these.", kind = Row.Kind.TEXT)
-        showRows(rows)
+        val at = if (held == null) -1 else pages.indexOfFirst { it.pkg == held }
+        showRows(rows, if (at >= 0) at + 1 else focusedPosition())
     }
 
     override fun onRowFocused(position: Int) {
