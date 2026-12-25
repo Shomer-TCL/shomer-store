@@ -57,10 +57,12 @@ def said(what):
 
 
 def look_for_updates():
-    """The list on the screen is the one from when it was opened; this asks for it again, as the user does."""
+    """The list on the screen is the one from when it was opened; this asks for it again, as the user does.
+    On its own tab, because the Store is below the screen among the installed apps."""
     p.store()
     p.menu("Check for updates")
     time.sleep(6)
+    p.tab("Updates")
 
 
 def on_guard(when):
