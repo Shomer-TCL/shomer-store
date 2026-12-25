@@ -380,6 +380,7 @@ def choose(name, choice, chip):
     until("the three choices", lambda: "Only in the car" in titles())
     pick(choice)
     until(f"{name} is {chip}", lambda: badge(name) == chip)
+    need(focused() == name, f"after the choice the ring is still on {name}")
 
 
 # ---- the phone --------------------------------------------------------------------------------------------
@@ -699,7 +700,6 @@ def ring_stays_on_its_app():
     need(not keyboard, "the keyboard in use is not in the list yet")
     for name, choice, chip in (("Games", "Blocked", "Blocked"), ("Maps", "Only in the car", "Car only")):
         choose(name, choice, chip)
-        need(focused() == name, f"after a choice the ring is still on {name}")
         shot(f"ring-{name.lower()}")
     names = names_down()
     keyboard = [n for n in names if "Keyboard" in n]
