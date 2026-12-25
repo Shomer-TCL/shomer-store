@@ -21,11 +21,18 @@ NEXT, LATER = "9.0.1", "9.0.2"
 DIR = "/system/priv-app/ShomerStore"
 
 
+def boot_id():
+    return shell("cat /proc/sys/kernel/random/boot_id").strip()
+
+
 def reboot():
+    before = boot_id()
+    assert re.fullmatch(r"[0-9a-f-]{36}", before), before
     p.adb("reboot")
     time.sleep(15)
     p.adb("wait-for-device", wait=240)
-    until("Android is up", lambda: shell("getprop sys.boot_completed").strip() == "1", 240)
+    # Its own number for every start: while Android is still going down it answers too, and says it is up.
+    until("Android is up again", lambda: boot_id() not in ("", before) and shell("getprop sys.boot_completed").strip() == "1", 240)
     p.adb("root")
     time.sleep(5)
     p.adb("wait-for-device")

@@ -76,7 +76,9 @@ def screens(pkg):
 
 def before():
     for pkg, v in RELEASED.items():
-        need("Success" in adb("install", "-g", str(p.APPS / f"{pkg}-{v}.apk"), wait=180), f"{pkg} {v}, as released, put on the phone")
+        own = pkg == CONTACTS and phone   # the one that goes with this Store, built like a release
+        apk = pathlib.Path("phone-apks/contacts.apk") if own else p.APPS / f"{pkg}-{v}.apk"
+        need("Success" in adb("install", "-g", str(apk), wait=180), f"{pkg} {p.version(pkg)}, {'from its full-parental branch' if own else 'as released'}, put on the phone")
     for pkg in STOCK:
         print(f"{pkg} taken off:", shell(f"pm uninstall --user 0 {pkg}").strip(), flush=True)
     print(shell(f"cmd role add-role-holder android.app.role.SMS {MESSAGES}; dumpsys deviceidle whitelist +{MESSAGES}"), flush=True)
@@ -448,16 +450,29 @@ def photo_in_messages(why):
 
 
 def photo_in_contacts(why):
-    """A photo asked for in a contact that is being made. (Contacts 0.1.4 crashes by itself when an old one is changed.)"""
+    """A photo asked for in a contact that is being made and, where it can be, in one that is there. (Contacts 0.1.4
+    crashes by itself when one with only a number is changed.)"""
     shell(f"am start -W -f 0x10008000 -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact --es name KeepName -p {CONTACTS}")
-    until("the contact's form", lambda: "EditContactActivity" in in_front() and "KeepName" in seen_text(), 40)
+    photo_in_form(f"{why}, a new contact", "KeepName")
+    if phone:
+        contact_page()
+        press("^Edit contact$", 25)
+        until("the form", lambda: "EditContactActivity" in in_front(), 40)
+        time.sleep(2)
+        key("MOVE_END")
+        shell("input text Typed")
+        photo_in_form(f"{why}, a contact that is there", "FriendTyped")
+
+
+def photo_in_form(why, name):
+    until("the contact's form", lambda: "EditContactActivity" in in_front() and name in seen_text(), 40)
     time.sleep(2)
-    shot("contacts-form")
+    shot(f"contacts-form-{name}")
     press("(?i)change photo")
-    shot("contacts-photo-choice")
+    shot(f"contacts-photo-choice-{name}")
     press("(?i)take photo|take a photo")
-    shot("camera-from-contacts")
-    need(CONTACTS + "/" in in_front() and "KeepName" in seen_text(), f"{why}: Contacts stays on its form, the name is still in it: {in_front()} {seen_text()[:200]}")
+    shot(f"camera-from-contacts-{name}")
+    need(CONTACTS + "/" in in_front() and name in seen_text(), f"{why}: Contacts stays on its form, the name is still in it: {in_front()} {seen_text()[:200]}")
     key("HOME")
     p.base.check_crash(CONTACTS)
 

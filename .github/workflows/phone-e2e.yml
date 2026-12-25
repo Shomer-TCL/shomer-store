@@ -63,7 +63,7 @@ jobs:
           bash scripts/testapps/released.sh testapps-out
           curl -fsS -H "Authorization: Bearer $TOKEN" \
             'https://api.github.com/repos/Shomer-TCL/releases/releases?per_page=100' > testapps-out/releases.json
-      - name: Build the Launcher, Settings and Car
+      - name: Build the Launcher, Settings, Car and Contacts
         run: |
           mkdir -p phone-apks others smoke-out
           retry="$PWD/.github/scripts/gradle-retry.sh"
@@ -80,6 +80,10 @@ jobs:
           cp others/shomer-settings/app/build/outputs/apk/debug/*.apk phone-apks/settings.apk
           cp others/AARE/app/build/outputs/apk/debug/*.apk phone-apks/aare.apk
           cp others/AARE/app/build/outputs/apk/androidTest/debug/*.apk phone-apks/aare-test.apk
+          git clone -q --depth 1 -b "$OTHERS" https://github.com/Shomer-TCL/DumberKit-Contacts others/contacts
+          (cd others/contacts && bash "$retry" --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g :app:assembleFossRelease)
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android \
+            --out phone-apks/contacts.apk others/contacts/app/build/outputs/apk/foss/release/*.apk
           for f in phone-apks/*.apk app/build/outputs/apk/debug/*.apk; do
             "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$f" | grep -i c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8
           done
