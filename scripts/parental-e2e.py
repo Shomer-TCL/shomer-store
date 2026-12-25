@@ -706,6 +706,30 @@ def ring_stays_on_its_app():
     need(len(keyboard) == 1 and names.index(keyboard[0]) < names.index("Games"), f"the list grew above it meanwhile: {names}")
 
 
+def ring_stays_off_the_button():
+    """An app's page in the Store: its button comes while the ring is on a text row. The ring stays on that row, and
+    OK there starts nothing."""
+    page = f"am start -W -n {STORE}/.AppActivity --es pkg {GAMES}"
+    shell(f"pm disable {GAMES}")
+    key("HOME")
+    shell(page)
+    until("Games' page without a button", lambda: "Space used" in titles() and "Open" not in titles())
+    go("Space used")
+    shot("app-page-before")
+    key("HOME")
+    shell(f"pm enable {GAMES}")
+    shell("logcat -b main -c")
+    shell(page)
+    until("the button on Games' page", lambda: "Open" in titles())
+    time.sleep(1)
+    shot("app-page-after")
+    need(focused() == "Space used", f"the button came and the ring is still on the text row: {focused()}")
+    key("DPAD_CENTER")
+    time.sleep(2)
+    need(field("screen_title") == "Games" and not re.search(re.escape(GAMES) + r" opened", shell("logcat -d -s ShomerTest:I")),
+         "OK there starts nothing")
+
+
 def restart():
     shell("setprop sys.boot_completed 0; stop; sleep 2; start", wait=240)
     until("Android is up again", lambda: shell("getprop sys.boot_completed", wait=180).strip() == "1", 180)
@@ -737,6 +761,7 @@ def link():
             print("after it:", keyboard_state(), flush=True)
             answer = shell("ime disable com.android.inputmethod.latin/.LatinIME").strip()
             need("DISALLOW_DEBUGGING_FEATURES" in answer, f"Android refuses the ime command while the Store owns the phone: {answer}")
+    ring_stays_off_the_button()
     first_password_with_a_keyboard()
     ok("the first password, with a keyboard on the screen after a restart")
     ring_stays_on_its_app()
@@ -785,6 +810,9 @@ def main():
         time.sleep(1)
         shot("07-menu")
         key("BACK")
+
+    with part('the button that comes later'):
+        ring_stays_off_the_button()
 
     with part('a held key'):
         held_keys()

@@ -237,7 +237,12 @@ def tick_in_settings(pkg):
     key("DPAD_CENTER")
     time.sleep(1.5)
     shot("car-apps-after")
-    need(car_apps()[pkg][1], f"Settings adds {offered[pkg][0]} to the car's apps")
+    now = car_apps()
+    need(now[pkg][1], f"Settings adds {offered[pkg][0]} to the car's apps")
+    place = lambda apps: sorted(apps, key=lambda a: (not apps[a][1], apps[a][0].lower())).index(pkg)
+    need(place(now) < place(offered), f"its row moves up the page, from {place(offered) + 1} to {place(now) + 1}")
+    ring = ringed(list(ui().iter("node")), picture())
+    need((ring or "").startswith(offered[pkg][0]), f"and the ring goes with it: {ring}")
 
 
 runs = 0
