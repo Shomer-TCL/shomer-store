@@ -64,12 +64,18 @@ internal object MessagesBlock {
         c.packageManager.setComponentEnabledSetting(screen, state, PackageManager.DONT_KILL_APP)
     }.onFailure { Log.w(TAG, "screen ${screen.shortClassName}", it) }
 
+    /** What Android's own "Can't open this app" says while Messages is blocked, instead of "contact your IT admin". */
+    private fun say(c: Context, on: Boolean) = runCatching {
+        c.getSystemService(DevicePolicyManager::class.java)
+            .setShortSupportMessage(Policy(c).admin, if (on) "Blocked by parental controls." else null)
+    }.onFailure { Log.w(TAG, "words for Android's dialog", it) }
+
     /**
      * As the phone's owner. PackageManager has a call of its own that shows our words instead, but Android drops
      * what it did at the next setUninstallBlocked (DevicePolicyManagerService does), and every sweep does that.
      */
     private fun suspend(c: Context, on: Boolean): Boolean = runCatching {
         c.getSystemService(DevicePolicyManager::class.java).setPackagesSuspended(Policy(c).admin, arrayOf(PKG), on).isEmpty()
-            .also { if (!it) Log.w(TAG, "suspend=$on: Android refused") }
+            .also { if (it) say(c, on) else Log.w(TAG, "suspend=$on: Android refused") }
     }.getOrElse { Log.w(TAG, "suspend=$on", it); false }
 }

@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.os.SystemClock
 import android.util.Log
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -56,7 +57,9 @@ object Installer {
             setSize(apk.length())
             setInstallReason(android.content.pm.PackageManager.INSTALL_REASON_USER)
         }
+        val asked = SystemClock.uptimeMillis()
         openWindow(context)
+        val opened = SystemClock.uptimeMillis()
         var open = true
         fun shut() { if (open) { open = false; closeWindow(context) } }
         var sessionId = -1
@@ -64,7 +67,11 @@ object Installer {
             sessionId = installer.createSession(params)
             // Android looks at the restriction when a session is made, not when it is committed. The Store's own
             // update ends this process, so the lock is back before that and never waits for the next start.
-            if (packageName == context.packageName) shut()
+            if (packageName == context.packageName) {
+                val made = SystemClock.uptimeMillis()
+                shut()
+                Log.i("ShomerStore", "own update: lock off took ${opened - asked} ms, session ${made - opened} ms, lock on ${SystemClock.uptimeMillis() - made} ms")
+            }
             val waiter = Waiter().also { waiters[sessionId] = it }
             installer.openSession(sessionId).use { session ->
                 apk.inputStream().use { input ->

@@ -164,6 +164,8 @@ base.adb = adb
 
 
 def shell(cmd, check=False, wait=90):
+    # `am start -W` waits without an end for a page that never comes, and the commands run one by one
+    cmd = re.sub(r"(?<!timeout 40 )\bam start -W\b", "timeout 40 am start -W", cmd)
     return adb("shell", cmd, check=check, wait=wait)
 
 

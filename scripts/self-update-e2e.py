@@ -186,6 +186,7 @@ def main():
         count = len(re.findall(r"(?m)^\d{10}$", tries))
         print(tries[-600:], flush=True)
         need(count >= 5, f"somebody kept trying during it, {count} times")
+        print("SEEN:", shell("logcat -d -b main -s ShomerStore:I | grep 'own update'").strip(), "| got in:", tries.count("Success"), "of", count, flush=True)
         need("Success" not in tries and version(RADIO) == "1.0", "no install got around the Store meanwhile")
         need(f"{GAMES} opened" not in shell("logcat -d -s ShomerTest:I"), "the blocked app never opened meanwhile")
         need(pid() != before, "it is a new process")

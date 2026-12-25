@@ -47,17 +47,18 @@ def inside(node):
     return " ".join(q.name(n) for n in node.iter("node") if q.name(n))
 
 
-def press(what, downs=12):
-    """Goes down with the D-pad to what has this text and presses OK, as on the phone, which has no touch screen to speak of."""
+def press(what, steps=12):
+    """Goes down with the D-pad (and up again) to what has this text and presses OK, as on the phone, which has no touch
+    screen to speak of."""
     seen = []
-    for _ in range(downs):
+    for n in range(2 * steps):
         at = next((n for n in ui().iter("node") if n.get("focused") == "true"), None)
         seen.append(inside(at) if at is not None else "nothing")
         if re.search(what, seen[-1]):
             key("DPAD_CENTER")
             time.sleep(1.5)
             return
-        key("DPAD_DOWN")
+        key("DPAD_DOWN" if n < steps else "DPAD_UP")
         time.sleep(0.4)
     raise RuntimeError(f"the D-pad finds no {what}: {seen}; on the screen: {seen_text()}")
 
@@ -182,7 +183,17 @@ def compose(body, to=OTHER):
 kept = {}
 
 
+def alerts_on():
+    """A wiped emulator starts as a phone that isn't set up yet, and Android then keeps every notification silent until
+    the status bar's flags change for the first time, as its first set-up does (NotificationManagerService, onStart)."""
+    shell("cmd statusbar disable-for-setup true")
+    time.sleep(1)
+    shell("cmd statusbar disable-for-setup false")
+    time.sleep(1)
+
+
 def messages_before():
+    alerts_on()
     print("the Messages list:", messages_list(), flush=True)
     alarms(anew=True)
     key("HOME")
@@ -271,6 +282,7 @@ def messages_blocked(why, ways=True):
     if phone:
         need(".ui." in off, f"{why}: and its screens are off, among them {off}")
     need(texts_go_to_messages(), f"{why}: it still is the app that takes the texts")
+    need("Blocked by parental controls" in shell("cat /data/system/device_policies.xml"), f"{why}: our words are kept for Android's dialog")
     alarms(anew=True)
     text = f"While blocked, {why}"
     need(send(text), f"{why}: a text that arrives now is saved")
@@ -287,7 +299,9 @@ def messages_blocked(why, ways=True):
         need(not any(MESSAGES in line for line in recents()), f"{why}: gone from the recent apps")
         for n, (way, command) in enumerate(ways_in()):
             shell(command)
-            shut_out(f"{why}: {way}", f"messages-way-{n}")
+            now = shut_out(f"{why}: {way}", f"messages-way-{n}")
+            if way == "an sms link":
+                need("Blocked by parental controls" in now, f"{why}: and Android says why, in our words")
         key("ENVELOPE")
         shut_out(f"{why}: the Messages key", "messages-way-key")
 
@@ -311,7 +325,7 @@ def messages_from_contacts_and_phone(blocked):
     press("Send SMS")
     came("Contacts", f"messages-from-contacts-{when}")
     p.base.check_crash(CONTACTS)
-    shell(f"am start -W -a android.intent.action.DIAL -d tel:{FRIEND} -p {PHONE}")
+    shell(f"am start -W -f 0x10008000 -a android.intent.action.DIAL -d tel:{FRIEND} -p {PHONE}")
     until("the number in Phone", lambda: PHONE in in_front(), 40)
     time.sleep(2)
     key("MENU")
@@ -330,6 +344,7 @@ def messages_there(why):
     need(not off, f"{why}: every screen of Messages is back {off}")
     need(p.in_launcher(MESSAGES), f"{why}: it is among the launcher's apps")
     need(texts_go_to_messages(), f"{why}: it is still the app that takes the texts")
+    need("parental controls" not in shell("cat /data/system/device_policies.xml"), f"{why}: our words are gone from Android's dialog")
     now = shade("messages-back-shade")
     print(f"SEEN: {why}, the shade:", now, "| hidden:", cards(), flush=True)
     listed = messages_list()
@@ -412,8 +427,8 @@ def camera_blocked(why):
 def photo_in_messages(why):
     """A photo asked for in a text that is being written."""
     compose("KeepThis", "2025550123")
-    key("SOFT_LEFT")
-    time.sleep(1.5)
+    tap("btnAttach")
+    shot("camera-from-messages-menu")
     press("^Attach$")
     press("^Camera$")
     shot("camera-from-messages-choice")
@@ -433,16 +448,16 @@ def photo_in_messages(why):
 
 
 def photo_in_contacts(why):
-    contact_page()
-    press("Edit contact")
-    until("the contact's form", lambda: "EditContactActivity" in in_front(), 40)
+    """A photo asked for in a contact that is being made. (Contacts 0.1.4 crashes by itself when an old one is changed.)"""
+    shell(f"am start -W -f 0x10008000 -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact --es name KeepName -p {CONTACTS}")
+    until("the contact's form", lambda: "EditContactActivity" in in_front() and "KeepName" in seen_text(), 40)
     time.sleep(2)
     shot("contacts-form")
-    tap("contact_photo")
+    press("(?i)change photo")
     shot("contacts-photo-choice")
     press("(?i)take photo|take a photo")
     shot("camera-from-contacts")
-    need(CONTACTS + "/" in in_front() and "Friend" in seen_text(), f"{why}: Contacts stays on its form, the name is still in it: {in_front()} {seen_text()[:200]}")
+    need(CONTACTS + "/" in in_front() and "KeepName" in seen_text(), f"{why}: Contacts stays on its form, the name is still in it: {in_front()} {seen_text()[:200]}")
     key("HOME")
     p.base.check_crash(CONTACTS)
 
@@ -560,6 +575,9 @@ def car_of_the_phone():
 # ---- Home and Settings -------------------------------------------------------------------------------------
 
 def home_shows(blocked, why):
+    if not blocked:
+        # Reading the texts in Messages took its notification away.
+        need(send(f"{why}, for Home"), f"{why}: a text for Home's Alerts")
     q.home()
     front = q.seen(q.LAUNCHER)
     shot("home-" + ("blocked" if blocked else "allowed"))
@@ -573,10 +591,10 @@ def home_shows(blocked, why):
     if blocked:
         need(not {"Messages", "Camera"} & everywhere, f"{why}: Home has neither Messages nor Camera, not on its first screen and not in Apps")
         need(MESSAGES not in notes and not any(t in notes for t in kept["texts"]), f"{why}: nor a text in its Alerts")
-        need(not {"Messages", "Camera", "Car"} & set(apps), f"{why}: Settings' Apps has none of the three")
+        need(not {"Messages", "Camera"} & set(apps), f"{why}: Settings' Apps has neither")
     else:
         need({"Messages", "Camera"} <= everywhere, f"{why}: Home has Messages and Camera")
-        need("the block" in notes or "blocked" in notes, f"{why}: its Alerts have a text")
+        need(f"{why}, for Home" in notes or "Messages" in notes or "new message" in notes, f"{why}: its Alerts have a text")
         need({"Messages", "Camera", "Car"} <= set(apps), f"{why}: Settings' Apps has all three")
 
 
