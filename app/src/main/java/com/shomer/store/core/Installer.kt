@@ -57,9 +57,14 @@ object Installer {
             setInstallReason(android.content.pm.PackageManager.INSTALL_REASON_USER)
         }
         openWindow(context)
+        var open = true
+        fun shut() { if (open) { open = false; closeWindow(context) } }
         var sessionId = -1
         try {
             sessionId = installer.createSession(params)
+            // Android looks at the restriction when a session is made, not when it is committed. The Store's own
+            // update ends this process, so the lock is back before that and never waits for the next start.
+            if (packageName == context.packageName) shut()
             val waiter = Waiter().also { waiters[sessionId] = it }
             installer.openSession(sessionId).use { session ->
                 apk.inputStream().use { input ->
@@ -78,7 +83,7 @@ object Installer {
             return Outcome(false, e.message ?: e.javaClass.simpleName)
         } finally {
             if (sessionId >= 0) waiters.remove(sessionId)
-            closeWindow(context)
+            shut()
         }
     }
 

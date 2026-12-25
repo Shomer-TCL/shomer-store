@@ -219,7 +219,8 @@ class MainActivity : ListScreen() {
             tab = UPDATES
             drawHeader()
             drawList(resetFocus = true)
-            actions.installAll(updates)
+            // The Store last: its own update ends this one.
+            actions.installAll(updates.sortedBy { it.packageName == packageName })
         })
         rows += Row("Check for updates", onClick = { reload(network = true) })
         rows += Row("Parental controls", if (Parental.isOn(this)) "On" else null,

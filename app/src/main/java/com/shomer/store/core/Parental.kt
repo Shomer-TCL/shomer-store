@@ -38,6 +38,13 @@ object Parental {
     private var carToken: IBinder? = null
     private var carDeath: IBinder.DeathRecipient? = null
 
+    /** False until this process has looked over every app's uninstall lock once: an uninstall may have been cut off. */
+    private var keptChecked = false
+
+    /** The car is showing an only-in-the-car app; if the Store went away now, that app would close. */
+    @Synchronized
+    fun carShowing(): Boolean = lifted.isNotEmpty()
+
     private fun prefs(c: Context) = c.getSharedPreferences(FILE, Context.MODE_PRIVATE)
     private fun set(c: Context, key: String): Set<String> = prefs(c).getStringSet(key, emptySet()).orEmpty().toSet()
 
@@ -180,11 +187,12 @@ object Parental {
             flags and ApplicationInfo.FLAG_INSTALLED != 0 && flags and ApplicationInfo.FLAG_SYSTEM == 0 &&
                 !Config.isProtected(it.packageName, c.packageName) && Verifier.installedAllowed(c, it.packageName)
         }.mapTo(HashSet()) { it.packageName }
-        if (now == before) return
+        if (now == before && keptChecked) return
         if (!prefs(c).edit().putStringSet("kept", before + now).commit()) return
-        for (pkg in now - before) runCatching { dpm.setUninstallBlocked(admin, pkg, true) }.onFailure { Log.w(TAG, "keep $pkg", it) }
+        for (pkg in if (keptChecked) now - before else now) runCatching { dpm.setUninstallBlocked(admin, pkg, true) }.onFailure { Log.w(TAG, "keep $pkg", it) }
         for (pkg in before - now) if (!Config.isProtected(pkg, c.packageName)) runCatching { dpm.setUninstallBlocked(admin, pkg, false) }
         prefs(c).edit().putStringSet("kept", now).commit()
+        keptChecked = true
     }
 
     /** Uninstall from the Store; with controls on, the screen has asked the password first. */

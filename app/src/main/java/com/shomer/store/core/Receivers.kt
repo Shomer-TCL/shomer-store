@@ -29,7 +29,7 @@ class BootReceiver : BroadcastReceiver() {
     }
 }
 
-/** Backup for the receiver StoreApp registers at runtime (the store's process is persistent). */
+/** Backup for the receiver StoreApp registers at runtime (OwnerService keeps the process running). */
 class PackageReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val pkg = intent.data?.schemeSpecificPart ?: return

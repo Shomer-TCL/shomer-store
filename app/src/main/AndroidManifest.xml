@@ -34,7 +34,6 @@
         android:label="@string/app_name"
         android:icon="@drawable/ic_store"
         android:theme="@style/StoreTheme"
-        android:persistent="true"
         android:allowBackup="false"
         android:requestLegacyExternalStorage="true"
         android:supportsRtl="true"
@@ -83,6 +82,17 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <!-- Android keeps the owner's process running through this service, from the start of the phone on. Not
+             android:persistent: Android refuses every update of a persistent system app. -->
+        <service
+            android:name=".core.OwnerService"
+            android:exported="true"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_SERVICE" />
+            </intent-filter>
+        </service>
 
         <!-- Backup for the in-process package listener (manifest delivery of PACKAGE_ADDED is
              not guaranteed for implicit broadcasts; the 10-minute sweep catches anything missed). -->

@@ -15,7 +15,7 @@ permissions:
 jobs:
   android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,6 +55,21 @@ jobs:
           mkdir -p store-0.1.4
           cp "$RUNNER_TEMP"/store-0.1.4/app/build/outputs/apk/debug/*.apk store-0.1.4/store.apk
           cp "$RUNNER_TEMP"/store-0.1.4/app/build/outputs/apk/androidTest/debug/*.apk store-0.1.4/test.apk
+      - name: Build two newer Stores and one with another key, for the self-update check
+        run: |
+          out=app/build/outputs/apk/debug
+          mv "$out" this-store
+          for v in '901 9.0.1' '902 9.0.2'; do
+            set -- $v
+            bash .github/scripts/gradle-retry.sh --no-daemon :app:assembleDebug -PSTORE_API_BASE=http://10.0.2.2:8099 "-PVERSION_CODE=$1" "-PVERSION_NAME=$2"
+            cp "$out"/*.apk "testapps-out/com.shomer.store-$2.apk"
+          done
+          rm -rf "$out"; mv this-store "$out"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/other.jks" -storepass android -keypass android -alias other \
+            -keyalg RSA -keysize 2048 -validity 7 -dname 'CN=Another key'
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" sign --v4-signing-enabled false \
+            --ks "$RUNNER_TEMP/other.jks" --ks-pass pass:android \
+            --out testapps-out/com.shomer.store-9.0.1-otherkey.apk testapps-out/com.shomer.store-9.0.1.apk
       - name: Allow runner group to use KVM
         run: |
           sudo chown root:"$(id -gn)" /dev/kvm
@@ -83,6 +98,17 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -wipe-data -logcat *:V -logcat-output ${{ github.workspace }}/smoke-out/guest-logcat.txt
           script: python3 scripts/parental-e2e.py
+      - name: The Store in /system updates itself on Android 11
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 45
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: default
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -wipe-data -writable-system -logcat *:V -logcat-output ${{ github.workspace }}/smoke-out/guest-logcat-self-update.txt
+          script: python3 scripts/self-update-e2e.py
       - name: Keep pictures and diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

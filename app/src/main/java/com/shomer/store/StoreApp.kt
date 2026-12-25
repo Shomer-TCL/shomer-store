@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import com.shomer.store.core.Guard
+import com.shomer.store.core.SelfUpdate
 import com.shomer.store.core.UpdateJobService
 import com.shomer.store.core.parentalAsync
 
@@ -14,7 +15,8 @@ class StoreApp : Application() {
         super.onCreate()
         // Always on: keep the TCL flip phone's MenuBar strip out of every activity's window.
         TclMenuBar.install(this)
-        // The process is persistent, so this receiver sees every install as it happens.
+        SelfUpdate.onStart(this)
+        // OwnerService keeps the process running, so this receiver sees every install as it happens.
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
             addAction(Intent.ACTION_PACKAGE_REPLACED)

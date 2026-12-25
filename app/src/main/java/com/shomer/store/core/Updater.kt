@@ -3,8 +3,9 @@ package com.shomer.store.core
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.util.Log
+import com.shomer.store.BuildConfig
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
+
 
 /**
  * Update rules (owner, Dec 3 2026): every release newer than the installed version shows as an
@@ -16,7 +17,7 @@ object Updater {
     private const val TAG = "ShomerUpdater"
     // An AppActivity can be left/reopened while the job keeps running. Share admission
     // across those screens and with the required-update worker for the same package.
-    private val installingPackages = ConcurrentHashMap.newKeySet<String>()
+    private val turns = InstallTurns(BuildConfig.APPLICATION_ID)
 
     data class State(
         val apps: AppReleases,
@@ -24,7 +25,7 @@ object Updater {
         val installedVersionCode: Long?,
         val newer: List<Release>,
         /**
-         * The installed app is a persistent system app (like the store itself on the Shomer ROM).
+         * The installed app is a persistent system app (like the Store itself up to 0.1.4, on ROM 8).
          * Android refuses to update those ("Persistent apps are not updateable"), so newer releases
          * are not offered; they come with the next ROM build.
          */
@@ -69,7 +70,7 @@ object Updater {
 
     /** Downloads, verifies and installs one manually selected release. */
     fun installRelease(context: Context, release: Release, onProgress: ((Long) -> Unit)? = null): Installer.Outcome =
-        installCatalog(context, release, onProgress, { mayInstall(context, release) }, { denied() })
+        installCatalog(context, release, onProgress, false, { mayInstall(context, release) }, { denied() })
 
     /** This private route is used only with the fresh catalog fetched by runForced.
      * Recheck the actual installed version both before download and just before admission.
@@ -78,10 +79,10 @@ object Updater {
     private fun installRequired(context: Context, apps: AppReleases): Installer.Outcome {
         val release = apps.latest
         val allowed = { runCatching { InstallAdmission.requiredLatest(state(context, apps), release) }.getOrDefault(false) }
-        return installCatalog(context, release, null, allowed, ::noLongerRequired)
+        return installCatalog(context, release, null, true, allowed, ::noLongerRequired)
     }
 
-    private fun installCatalog(context: Context, release: Release, onProgress: ((Long) -> Unit)?,
+    private fun installCatalog(context: Context, release: Release, onProgress: ((Long) -> Unit)?, required: Boolean,
         allowed: () -> Boolean, onDenied: () -> Installer.Outcome): Installer.Outcome =
         InstallAdmission.ifAllowed(allowed, onDenied) {
             withInstallAdmission(release.packageName) {
@@ -91,16 +92,25 @@ object Updater {
                         val checked = Verifier.check(context, apk, release.packageName, release.sha256, sha)
                         // Admission boundary: an already admitted PackageInstaller session is not canceled.
                         InstallAdmission.ifAllowed(allowed, onDenied) {
-                            installThenBlock(context, apk, checked.packageName)
+                            installThenBlock(context, apk, checked, required)
                         }
                     }
                 }
             }
         }
 
-    /** An update never lets a blocked app out. */
-    private fun installThenBlock(context: Context, apk: File, pkg: String): Installer.Outcome =
-        try { Installer.install(context, apk, pkg) } finally { runCatching { Parental.reconcile(context) } }
+    /** An update never lets a blocked app out. The Store's own update normally doesn't return: see [SelfUpdate]. */
+    private fun installThenBlock(context: Context, apk: File, app: Verifier.Checked, required: Boolean): Installer.Outcome {
+        val self = app.packageName == context.packageName
+        if (self) {
+            if (Parental.carShowing()) return Installer.Outcome(false, "The car is showing an app. Try again when it is done.")
+            SelfUpdate.begin(context, app, required)
+        }
+        return try { Installer.install(context, apk, app.packageName) } finally {
+            if (self) SelfUpdate.forget(context)
+            runCatching { Parental.reconcile(context) }
+        }
+    }
 
     fun installLocal(context: Context, file: File): Installer.Outcome {
         val allowed = { manualInstallsAllowed(context) }
@@ -111,7 +121,7 @@ object Updater {
                 val checked = Verifier.check(context, apk)
                 withInstallAdmission(checked.packageName) {
                     InstallAdmission.ifAllowed(allowed, { denied() }) {
-                        installThenBlock(context, apk, checked.packageName)
+                        installThenBlock(context, apk, checked, required = false)
                     }
                 }
             }
@@ -119,11 +129,11 @@ object Updater {
     }
 
     private fun withInstallAdmission(packageName: String, install: () -> Installer.Outcome): Installer.Outcome {
-        if (!installingPackages.add(packageName)) return Installer.Outcome(false, "An install is already in progress")
+        turns.take(packageName)?.let { return Installer.Outcome(false, it) }
         return try {
             install()
         } finally {
-            installingPackages.remove(packageName)
+            turns.done(packageName)
         }
     }
 
@@ -138,6 +148,11 @@ object Updater {
             val s = state(context, apps)
             if (!s.forced) continue
             if (shouldStop()) return summary.display()
+            if (apps.packageName == context.packageName) {
+                if (Parental.carShowing()) { Log.i(TAG, "the Store waits: the car is showing an app"); continue }
+                // The process may end in the next line; what was done so far is kept, and SelfUpdate adds the Store.
+                save(context, summary.display())
+            }
             try {
                 val out = installRequired(context, apps)
                 Log.i(TAG, "forced ${apps.packageName} -> ${apps.latest.versionName}: ${out.message}")
@@ -149,10 +164,14 @@ object Updater {
         }
         val result = summary.display()
         if (shouldStop()) return result
+        save(context, result)
+        return result.ifEmpty { "No forced updates" }
+    }
+
+    private fun save(context: Context, result: String) {
         context.getSharedPreferences("store", Context.MODE_PRIVATE).edit()
             .putLong("lastCheck", System.currentTimeMillis())
             .putString("lastForced", result)
-            .apply()
-        return result.ifEmpty { "No forced updates" }
+            .commit()
     }
 }
