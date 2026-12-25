@@ -670,7 +670,7 @@ def prepare(names, store="app/build/outputs/apk/debug", slowly=False, old_store=
     publish(RADIO, "Radio", "2.0")
 
     without_adb()
-    own_the_phone(slowly)
+    own_the_phone(slowly or old_store)
     time.sleep(8)
     need(STORE in shell("dumpsys device_policy | grep -A4 'Device Owner'"), "the Store is device owner")
     if old_store:
@@ -681,7 +681,7 @@ def prepare(names, store="app/build/outputs/apk/debug", slowly=False, old_store=
 def lock_of_an_old_store():
     """Up to 0.1.4 the Store may miss the moment it becomes the owner (see own_the_phone) and then stays unlocked until
     its next sweep, up to 10 minutes later, or the next start of the phone. That can't be changed any more in a
-    released version, so the phone is started again here, and then the lock has to be there."""
+    released version, so it is made to miss it every time, the phone is started again here, and then the lock has to be there."""
     print("the lock before the restart:", "no_install_apps" in shell("dumpsys user"), flush=True)
     restart()
 

@@ -30,11 +30,12 @@ def reboot():
 
 
 def in_system(apk):
-    """Puts the Store where the ROM has it."""
+    """Puts the Store where the ROM has it. The folder gets the time of now, as the ROM's build does it too: Android
+    keeps what it read from an app and reads it again only when its folder is newer than that."""
     shell(f"mkdir -p {DIR} && chmod 755 {DIR}", check=True)
     p.adb("push", str(apk), f"{DIR}/ShomerStore.apk")
     p.adb("push", "docs/privapp-permissions-com.shomer.store.xml", "/system/etc/permissions/privapp-permissions-com.shomer.store.xml")
-    shell(f"chmod 644 {DIR}/ShomerStore.apk /system/etc/permissions/privapp-permissions-com.shomer.store.xml; "
+    shell(f"touch {DIR}; chmod 644 {DIR}/ShomerStore.apk /system/etc/permissions/privapp-permissions-com.shomer.store.xml; "
           f"chcon -R u:object_r:system_file:s0 {DIR} /system/etc/permissions/privapp-permissions-com.shomer.store.xml; sync", check=True)
 
 
@@ -103,7 +104,7 @@ def main():
     p.keyboards_off()
     print(p.adb("remount", check=False), flush=True)
     p.without_adb()
-    p.own_the_phone()
+    p.own_the_phone(slowly=True)
     time.sleep(8)
     p.lock_of_an_old_store()
     p.install_lock(60)
