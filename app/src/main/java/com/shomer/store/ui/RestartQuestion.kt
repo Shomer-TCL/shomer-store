@@ -11,8 +11,8 @@ internal fun askRestart(activity: Activity, lead: String? = null, failed: String
     val waiting = SystemUpdate.all(app)
     val text = lead ?: when (waiting.size) {
         0 -> "Restart the phone?"
-        1 -> "${waiting[0].label} ${waiting[0].name} goes in when the phone restarts."
-        else -> "${waiting.size} system updates go in when the phone restarts."
+        1 -> "${waiting[0].label} ${waiting[0].name} is ready. It needs a restart to go in."
+        else -> "${waiting.size} system updates are ready. They need a restart to go in."
     }
     val rows = mutableListOf(
         Row("Restart now", onClick = {
@@ -25,7 +25,7 @@ internal fun askRestart(activity: Activity, lead: String? = null, failed: String
                 }
             }
         }),
-        Row("Later", onClick = {}),
+        Row("Later", "It waits in the Store.", onClick = {}),
     )
     if (failed != null) rows += Row("Not updated", failed)
     ListDialog(activity, text, rows).show()

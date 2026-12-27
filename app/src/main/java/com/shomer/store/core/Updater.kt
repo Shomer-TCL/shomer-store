@@ -23,7 +23,7 @@ object Updater {
         val installedVersionName: String?,
         val installedVersionCode: Long?,
         val newer: List<Release>,
-        /** The version that is prepared and goes in when the phone restarts ([SystemUpdate]); [newer] is newer than that. */
+        /** The version that is prepared and goes in with a restart from the Store ([SystemUpdate]); [newer] is newer than that. */
         val waiting: String? = null,
         /** The latest version was tried and did not work, so it is not forced again. */
         val held: Boolean = false,
@@ -160,7 +160,7 @@ object Updater {
             try {
                 val out = installRequired(context, apps)
                 Log.i(TAG, "forced ${apps.packageName} -> ${apps.latest.versionName}: ${out.message}")
-                if (out.ok) summary.installed("${apps.packageName} ${apps.latest.versionName}" + if (out.restart) " (at the next restart)" else "") else summary.failed()
+                if (out.ok) summary.installed("${apps.packageName} ${apps.latest.versionName}" + if (out.restart) " (needs a restart)" else "") else summary.failed()
             } catch (e: Exception) {
                 summary.failed()
                 Log.w(TAG, "forced ${apps.packageName} failed", e)

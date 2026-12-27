@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 object Installer {
 
-    /** [restart]: it is prepared and goes in when the phone restarts ([SystemUpdate]). */
+    /** [restart]: it is prepared and goes in with a restart from the Store ([SystemUpdate]). */
     data class Outcome(val ok: Boolean, val message: String, val restart: Boolean = false)
 
     private class Waiter { val latch = CountDownLatch(1); @Volatile var outcome = Outcome(false, "No answer") }

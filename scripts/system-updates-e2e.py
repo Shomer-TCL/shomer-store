@@ -103,6 +103,24 @@ def boot_id():
 
 def up_again(before):
     until("Android is up again", lambda: boot_id() not in ("", before) and shell("getprop sys.boot_completed").strip() == "1", 300)
+    small()
+
+
+def small():
+    shell("wm size 240x320; wm density 160")
+
+
+def off_and_on():
+    """The restart a person does with the phone's own menu. The command itself never answers, so it is left behind."""
+    before = boot_id()
+    shell("(setsid sh -c 'sleep 3; svc power reboot' >/dev/null 2>&1 &)")
+    up_again(before)
+
+
+def restart_now():
+    before = boot_id()
+    p.pick("Restart now")
+    up_again(before)
 
 
 def adb_reboot():
@@ -190,7 +208,8 @@ def main():
         shell(f"chmod 644 {b}; chcon u:object_r:system_file:s0 {b}", check=True)
     shell(f"chcon u:object_r:system_file:s0 {DIR}; touch {DIR}; sync", check=True)
     need("Success" in p.adb("install", str(p.APPS / f"{p.GAMES}-1.0.apk")), "Games 1.0 put on the phone")
-    shell("wm size 240x320; wm density 160; settings put system screen_off_timeout 1800000; settings put global stay_on_while_plugged_in 7; "
+    small()
+    shell("settings put system screen_off_timeout 1800000; settings put global stay_on_while_plugged_in 7; "
           "locksettings set-disabled true")
     agent = p.Agent()
     adb_reboot()
@@ -225,7 +244,7 @@ def main():
         p.menu("Update all")
         until("the question", lambda: "Restart now" in p.titles(), 180)
         p.shot("72-question")
-        need(p.visible("System UI 12 goes in when the phone restarts") and "Later" in p.titles(), "it says when it goes in, and asks")
+        need(p.visible("System UI 12 is ready. It needs a restart to go in") and "Later" in p.titles(), "it says when it goes in, and asks")
         need(version(p.GAMES) == "2.0" and version(UI) == "11", "Games is updated, System UI not yet")
         locked("while it waits")
         p.pick("Later")
@@ -261,9 +280,9 @@ def main():
         need(version(UI) == "12" and "codePath=/data/app" in shell(f"dumpsys package {UI}"), "System UI 12 is installed")
         until("the Store says so", lambda: said("after a start: DONE"), 60)
         p.key("HOME")
-        for i in range(6):
-            p.shot(f"76-after-restart-{i}")
-            time.sleep(2)
+        for i in range(14):
+            p.shot(f"76-after-restart-{i:02}")
+            time.sleep(1)
         on_the_screen("System UI 12")
         locked("after the restart")
         p.store()
@@ -271,21 +290,23 @@ def main():
         p.shot("77-after")
         log("restart now")
 
-    with part("required, with the controls on, and an ordinary restart"):
+    with part("required, with the controls on"):
         p.first_password()
         p.switch(True)
         p.publish(UI, NAME, "13", force=True)
         shell("logcat -b main -c")
         job()
-        until("it is prepared", lambda: "at the next restart" in prefs("store"), 120)
+        until("it is prepared", lambda: "needs a restart" in prefs("store"), 120)
         need(version(UI) == "12", "it is only prepared")
         locked("after a required one")
-        p.shot("78-required")
-        before = boot_id()
-        shell("svc power reboot")
-        up_again(before)
-        need(version(UI) == "13", f"System UI 13 went in while the phone went down ({version(UI)})")
-        until("the Store has the result", lambda: "System UI 13" in prefs("store") and "next restart" not in prefs("store"), 60)
+        off_and_on()
+        need(version(UI) == "12", "a restart by the phone's menu leaves it waiting")
+        until("the Store asks by itself after the start", lambda: "Restart now" in p.titles(), 90)
+        p.shot("78-required-question")
+        locked("while it asks")
+        restart_now()
+        need(version(UI) == "13", f"System UI 13 is installed ({version(UI)})")
+        until("the Store has the result", lambda: "System UI 13" in prefs("store") and "needs a restart" not in prefs("store"), 60)
         on_the_screen("System UI 13")
         until("the watch ends well", lambda: said("13 stays up"), 330)
         log("required")
@@ -293,10 +314,13 @@ def main():
     with part("one that keeps stopping"):
         p.publish(UI, NAME, "14", force=True)
         job()
-        until("it is prepared", lambda: "at the next restart" in prefs("store"), 120)
+        until("it is prepared", lambda: "needs a restart" in prefs("store"), 120)
+        p.key("HOME")
+        time.sleep(1)
+        p.launch(STORE + "/.MainActivity")
+        until("the question when the Store is opened", lambda: "Restart now" in p.titles(), 30)
+        restart_now()
         before = boot_id()
-        shell("svc power reboot")
-        up_again(before)
         print("AFTER THE RESTART:", version(UI), flush=True)
         try:
             until("it is taken off", lambda: said("14 taken off"), 180)
@@ -304,18 +328,13 @@ def main():
             log("taken off")
             print(shell("logcat -d | grep -iE 'RescueParty|PackageWatchdog|FATAL EXCEPTION|Process: com.android.systemui|has died' | tail -60"), flush=True)
         need(version(UI) == "11" and "codePath=/system" in shell(f"dumpsys package {UI}"), "the phone's own System UI is back")
-        need(boot_id() not in ("", before), "one restart so far")
+        print("RESTARTED BY ITSELF SINCE:", boot_id() != before, flush=True)
         time.sleep(10)
         print("PIDS:", [(time.sleep(2), shell(f"pidof {UI}").strip())[1] for _ in range(6)], flush=True)
         p.shot("79-taken-off")
         print("ON THE SCREEN:", p.titles(), [p.text(n) for n in p.ui().iter("node") if p.text(n)], flush=True)
         need("Restart now" in p.titles(), "the Store says so by itself and asks")
-        before = boot_id()
-        if "Restart now" in p.titles():
-            p.pick("Restart now")
-        else:
-            shell("svc power reboot")
-        up_again(before)
+        restart_now()
         need(version(UI) == "11", "after the restart it is still the phone's own")
         on_the_screen("the phone's own System UI")
         locked("at the end")

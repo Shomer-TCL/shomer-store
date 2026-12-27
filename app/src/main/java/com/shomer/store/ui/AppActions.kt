@@ -82,7 +82,7 @@ class AppActions(
                 }
             }
         }
-        e.state?.waiting?.let { out += Row("Restart now…", "$it goes in when the phone restarts", onClick = { askRestart(activity) }) }
+        e.state?.waiting?.let { out += Row("Restart now…", "$it is ready to go in", onClick = { askRestart(activity) }) }
         if (!e.installed) return out
 
         if (openIntent(e.packageName) != null) {

@@ -182,7 +182,7 @@ class AppActivity : ListScreen() {
             val about = r.releases.firstNotNullOfOrNull { ReleaseNotes.parse(it.body).about.ifEmpty { null } }
             if (about != null) rows += reading("About", listOf(about))
         }
-        e.state?.waiting?.let { rows += Row("Waits for a restart", "$it goes in when the phone restarts.", kind = Row.Kind.TEXT) }
+        e.state?.waiting?.let { rows += Row("Waits for a restart", "$it is ready. Choose Restart on this page to put it in.", kind = Row.Kind.TEXT) }
         if (e.installed) {
             sizeOf(pkg)?.let { rows += Row("Space used", it, kind = Row.Kind.TEXT) }
             val policy = Policy(this)

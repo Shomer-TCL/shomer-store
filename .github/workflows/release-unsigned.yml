@@ -62,7 +62,7 @@ jobs:
           ls -l "$apk"
           api="https://api.github.com/repos/$GITHUB_REPOSITORY"
           body=$(jq -n --arg t "$TAG" --arg n "$TITLE" --arg c "$GITHUB_SHA" \
-            '{tag_name: $t, name: $n, target_commitish: $c, body: "The Store can now update built-in system apps, like the status bar. They go in when the phone restarts.", draft: true, prerelease: false}')
+            '{tag_name: $t, name: $n, target_commitish: $c, body: "The Store can now update built-in system apps, like the status bar. They go in when you choose Restart now in the Store.", draft: true, prerelease: false}')
           id=$(curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
             "$api/releases" -d "$body" | jq -r .id)
           curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/vnd.android.package-archive" \

@@ -2,10 +2,8 @@ package com.shomer.store.core
 
 import android.app.ActivityManager
 import android.app.admin.DevicePolicyManager
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.os.Handler
 import android.os.Looper
@@ -21,11 +19,13 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Updates of the system apps that always run (System UI). Such an app goes on running its old code after an update and
- * would get the new version's pictures and texts with it, so it is only put in when the phone goes down anyway:
+ * would get the new version's pictures and texts with it, so it is only put in right before a restart:
  *
  * 1. [prepare]: the checked APK is handed to Android as an install session that is complete but not started. It
  *    stays there over restarts, and it is written down here.
- * 2. [putIn]: the session is started right before a restart: by [restartNow], or when the phone is turned off.
+ * 2. [restartNow]: the session is started, and the phone restarts when Android says it is in. Only the Store's own
+ *    restart does it. When the phone is turned off by its menu there is no time: Android checks a package with a
+ *    broadcast of its own, and that one waits behind the one that says the phone goes down.
  * 3. [onStart]: the first start of the Store after that says how it went, and [watch] takes a version off again that
  *    keeps stopping. The ROM's own copy comes back then.
  *
@@ -126,7 +126,7 @@ internal object SystemUpdate {
         prefs(c).edit().putString("notice", text).putInt("noticeBoot", if (restart) bootCount(c) else 0).commit()
     }
 
-    /** Once. The question for an update prepared by hand is one too, until it was asked. */
+    /** Once. The question for an update that was prepared is one too, until it was asked. */
     fun takeNotice(c: Context): Notice? {
         val p = prefs(c)
         val text = p.getString("notice", null)
@@ -141,7 +141,7 @@ internal object SystemUpdate {
 
     // ---- 1. prepare ---------------------------------------------------------------------------
 
-    /** Hands an APK that has passed [Verifier.check] to Android, to go in at the next restart. */
+    /** Hands an APK that has passed [Verifier.check] to Android, to go in with [restartNow]. */
     @Synchronized
     fun prepare(c: Context, apk: File, app: Verifier.Checked, required: Boolean): Installer.Outcome {
         val before = waiting(c, app.packageName)
@@ -159,9 +159,9 @@ internal object SystemUpdate {
             return Installer.Outcome(false, e.message ?: e.javaClass.simpleName)
         }
         before?.let { Installer.abandon(c, it.session) }
-        if (!required) prefs(c).edit().putBoolean("ask", true).commit()
+        prefs(c).edit().putBoolean("ask", true).putInt("askedBoot", bootCount(c)).commit()
         Log.i(TAG, "${app.packageName} ${app.versionName} waits for a restart")
-        return Installer.Outcome(true, "Goes in when the phone restarts", restart = true)
+        return Installer.Outcome(true, "Needs a restart", restart = true)
     }
 
     // ---- 2. put in ----------------------------------------------------------------------------
@@ -186,7 +186,7 @@ internal object SystemUpdate {
     fun restartNow(c: Context): String? {
         val policy = Policy(c)
         // Asked before anything is put in: Android refuses a restart during a call.
-        if (!policy.isDeviceOwner) return "The Store may not restart this phone. Turn it off and on yourself."
+        if (!policy.isDeviceOwner) return "The Store may not restart this phone, so this can't go in."
         if (c.getSystemService(TelephonyManager::class.java)?.callState ?: 0 != TelephonyManager.CALL_STATE_IDLE) return "End the call first."
         putIn(c, SystemClock.elapsedRealtime() + TimeUnit.MINUTES.toMillis(4))
         val (failed, rest) = all(c).partition { it.error != null }
@@ -203,26 +203,10 @@ internal object SystemUpdate {
         }
     }
 
-    /** The phone is turned off or restarted by its own menu. Android waits up to 10 seconds for this, then goes on. */
-    private val shutdown = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            val c = context.applicationContext
-            if (all(c).none { it.boot == 0 && it.error == null }) return
-            val pending = goAsync()
-            Thread {
-                try {
-                    runCatching { putIn(c, SystemClock.elapsedRealtime() + 8500) }.onFailure { Log.w(TAG, "at shutdown", it) }
-                } finally { pending.finish() }
-            }.start()
-        }
-    }
-
     // ---- 3. after the restart -----------------------------------------------------------------
 
     /** First thing in a new process, after [SelfUpdate]. */
     fun onStart(c: Context) {
-        // The others go first: this one may take all the time there is.
-        c.registerReceiver(shutdown, IntentFilter(Intent.ACTION_SHUTDOWN).apply { priority = -1000 })
         for (w in all(c)) runCatching {
             val end = end(w, Verifier.installedVersionCode(c, w.pkg) ?: 0, bootCount(c), Installer.isReady(c, w.session))
             Log.i(TAG, "${w.pkg} ${w.name} after a start: $end")
@@ -242,6 +226,13 @@ internal object SystemUpdate {
             // This early nothing is on the screen yet.
             if (!w.required || end == End.FAILED) Handler(Looper.getMainLooper()).postDelayed({ Toast.makeText(c, line, Toast.LENGTH_LONG).show() }, 15_000)
         }.onFailure { Log.w(TAG, "after a start: ${w.pkg}", it) }
+        // A required one nobody has put in yet: right after a start is the best moment to ask, once each time.
+        if (all(c).any { it.required && it.boot == 0 } && prefs(c).getInt("askedBoot", 0) != bootCount(c)) {
+            prefs(c).edit().putInt("askedBoot", bootCount(c)).putBoolean("ask", true).commit()
+            Handler(Looper.getMainLooper()).postDelayed({
+                c.startActivity(Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }, 20_000)
+        }
         // Written down until it is over: a version that keeps stopping can make Android restart in the middle of it.
         for (key in prefs(c).all.keys.filter { it.startsWith("watch:") }) {
             val w = read(c, key, key.removePrefix("watch:"))

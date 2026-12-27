@@ -181,7 +181,7 @@ class MainActivity : ListScreen() {
         val size = latest?.let { actions.sizeLine(it) }?.let { " · $it" } ?: ""
         val sub = when {
             e.hasUpdate -> "${e.installedVersion} → ${e.latestVersion}$size"
-            e.state?.waiting != null -> "${e.state.waiting} goes in at the next restart"
+            e.state?.waiting != null -> "${e.state.waiting} is ready, needs a restart"
             e.installed -> e.installedVersion?.ifEmpty { e.packageName } ?: e.packageName
             else -> "${e.latestVersion}$size"
         }
