@@ -59,6 +59,7 @@ class ListDialog(context: Context, private val heading: String?, private val row
         root.addView(SoftBar(context).apply { set("Close", "OK", if (rows.any { it.onClick != null }) "Select" else "") },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, d(30f)).apply { topMargin = d(4f) })
         setContentView(root)
+        Look.paintDialog(this)
         window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         ListKeys.focusFirst(list)
     }

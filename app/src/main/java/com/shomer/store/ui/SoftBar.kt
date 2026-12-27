@@ -18,13 +18,18 @@ class SoftBar(context: Context) : FrameLayout(context) {
 
     init {
         val d = { v: Float -> Ui.dp(context, v) }
-        background = LayerDrawable(arrayOf(ColorDrawable(context.getColor(R.color.line)), ColorDrawable(context.getColor(R.color.soft_bar))))
-            .apply { setLayerInset(1, 0, d(1f), 0, 0) }
+        painted {
+            background = LayerDrawable(arrayOf(ColorDrawable(Look.color(context, R.color.line)), ColorDrawable(Look.color(context, R.color.soft_bar))))
+                .apply { setLayerInset(1, 0, d(1f), 0, 0) }
+        }
         setPadding(d(8f), d(1f), d(8f), 0)
         left.id = R.id.soft_left
         centre.id = R.id.soft_ok
         right.id = R.id.soft_right
-        centre.background = Ui.pill(context, context.getColor(R.color.accent))
+        centre.painted {
+            background = Ui.pill(context, Look.color(context, R.color.accent))
+            setTextColor(Look.color(context, R.color.accent_fg))
+        }
         centre.setPadding(d(12f), d(3f), d(12f), d(4f))
         listOf(left to Gravity.START, centre to Gravity.CENTER_HORIZONTAL, right to Gravity.END).forEach { (view, side) ->
             view.maxLines = 1

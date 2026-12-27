@@ -13,4 +13,5 @@
     <item name="password_field" type="id" />
     <item name="password_note" type="id" />
     <item name="password_keys" type="id" />
+    <item name="paint" type="id" />
 </resources>

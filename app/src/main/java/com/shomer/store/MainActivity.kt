@@ -14,6 +14,7 @@ import com.shomer.store.ui.AppActions
 import com.shomer.store.ui.Bg
 import com.shomer.store.ui.ListDialog
 import com.shomer.store.ui.ListScreen
+import com.shomer.store.ui.Look
 import com.shomer.store.ui.Row
 import com.shomer.store.ui.toastShort
 import java.text.DateFormat
@@ -231,8 +232,19 @@ class MainActivity : ListScreen() {
             showSystem = !showSystem
             reload(network = false)
         })
+        rows += Row("Theme", Look.choice(this).label, onClick = ::chooseTheme)
         rows += Row("About", onClick = { about() })
         ListDialog(this, "Menu", rows).show()
+    }
+
+    private fun chooseTheme() {
+        val now = Look.choice(this)
+        ListDialog(this, "Theme", Look.Choice.values().map { c ->
+            Row(c.label, if (c == Look.Choice.SYSTEM) "Light or dark, as the phone is" else null, badge = if (c == now) "Now" else null, onClick = {
+                Look.choose(this, c)
+                repaint()
+            })
+        }).show()
     }
 
     private fun about() {

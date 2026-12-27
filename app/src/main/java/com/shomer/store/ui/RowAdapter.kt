@@ -109,15 +109,25 @@ class RowAdapter(
             Row.Kind.NOTICE -> R.color.bg
             else -> R.color.surface
         }
+        // A message with nothing to do on OK is not a button, so it shows no ring.
+        val ring = focused && (holder.kind != Row.Kind.NOTICE || rows.getOrNull(holder.bindingAdapterPosition)?.onClick != null)
         holder.itemView.background = when {
-            holder.kind == Row.Kind.BUTTON && focused -> Ui.card(context, false, fill).apply {
-                setStroke(Ui.dp(context, 2f), context.getColor(R.color.fg))
-            }
-            // A message with nothing to do on OK is not a button, so it shows no ring.
-            holder.kind == Row.Kind.NOTICE && rows.getOrNull(holder.bindingAdapterPosition)?.onClick == null -> Ui.card(context, false, fill)
-            else -> Ui.card(context, focused, fill)
+            holder.kind == Row.Kind.BUTTON && focused -> Ui.focusedButton(context)
+            // The page's own colour, with no edge around it.
+            holder.kind == Row.Kind.NOTICE && !ring -> Ui.card(context, false, fill).apply { setStroke(0, 0) }
+            else -> Ui.card(context, ring, fill)
         }
+        val (title, subtitle) = when (holder.kind) {
+            Row.Kind.BUTTON -> R.color.accent_fg to R.color.accent_fg
+            Row.Kind.TEXT -> R.color.dim to R.color.fg
+            else -> R.color.fg to R.color.dim
+        }
+        holder.title.setTextColor(Look.color(context, if (ring && holder.kind != Row.Kind.BUTTON) R.color.focus_fg else title))
+        holder.subtitle.setTextColor(Look.color(context, if (ring && holder.kind != Row.Kind.BUTTON) R.color.focus_fg else subtitle))
     }
+
+    /** A card kept aside while the look changed is coloured again when it comes back. */
+    override fun onViewAttachedToWindow(holder: Holder) = holder.repaint()
 
     private class CardView(context: Context) : LinearLayout(context) {
         var cancelPress: (() -> Unit)? = null
@@ -161,21 +171,16 @@ class RowAdapter(
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val title = when (kind) {
-            Row.Kind.TEXT -> Ui.text(context, 12f, R.color.dim, bold = true)
-            Row.Kind.BUTTON -> Ui.text(context, 15f, R.color.accent_fg, bold = true)
-            else -> Ui.text(context, 15f, R.color.fg, bold = true)
-        }.apply {
+        // The texts' colours follow the focus: see paint.
+        val title = Ui.text(context, if (kind == Row.Kind.TEXT) 12f else 15f, R.color.fg, bold = true).apply {
+            setTag(R.id.paint, null)
             id = R.id.row_title
             maxLines = if (kind == Row.Kind.NORMAL && !compact) 1 else 3
             ellipsize = TextUtils.TruncateAt.END
             if (centred) gravity = Gravity.CENTER
         }
-        val subtitle = when (kind) {
-            Row.Kind.TEXT -> Ui.text(context, 13f, R.color.fg)
-            Row.Kind.BUTTON -> Ui.text(context, 12f, R.color.accent_fg)
-            else -> Ui.text(context, 12f, R.color.dim)
-        }.apply {
+        val subtitle = Ui.text(context, if (kind == Row.Kind.TEXT) 13f else 12f, R.color.fg).apply {
+            setTag(R.id.paint, null)
             id = R.id.row_subtitle
             maxLines = when { kind == Row.Kind.TEXT -> 7; kind == Row.Kind.NOTICE -> 6; compact -> 4; else -> 2 }
             ellipsize = TextUtils.TruncateAt.END
@@ -211,7 +216,15 @@ class RowAdapter(
         val badge: TextView = view.findViewById(R.id.row_badge)
         val progress: ProgressBar = view.findViewById(R.id.row_progress)
 
+        fun repaint() {
+            paint(this, itemView.isFocused)
+            if (!badge.text.isNullOrEmpty()) Ui.paintChip(badge)
+            Ui.paintBar(progress)
+        }
+
         init {
+            val again: () -> Unit = ::repaint
+            view.setTag(R.id.paint, again)
             (view as CardView).cancelPress = ok::cancel
             view.setOnFocusChangeListener { _, has ->
                 if (!has) ok.cancel()

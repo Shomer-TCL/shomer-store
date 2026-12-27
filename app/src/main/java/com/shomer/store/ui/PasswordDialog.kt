@@ -91,7 +91,6 @@ class PasswordDialog private constructor(
             id = R.id.password_field
             setSingleLine(true)
             textSize = 17f
-            setTextColor(context.getColor(R.color.fg))
             setPadding(d(10f), d(7f), d(10f), d(7f))
             filters = arrayOf(InputFilter.LengthFilter(ParentalLock.MAX_LENGTH))
             imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
@@ -106,8 +105,15 @@ class PasswordDialog private constructor(
             setPadding(d(10f), d(8f), d(10f), d(9f))
         }
         for (view in listOf(input, keys)) {
-            view.background = Ui.card(context, false, R.color.bg)
-            view.setOnFocusChangeListener { v, has -> v.background = Ui.card(context, has, R.color.bg) }
+            view.painted {
+                background = Ui.card(context, isFocused, R.color.bg)
+                setTextColor(Look.color(context, if (isFocused) R.color.focus_fg else R.color.fg))
+                if (this === input) textCursorDrawable?.mutate()?.setTint(Look.color(context, R.color.accent))
+            }
+            view.setOnFocusChangeListener { v, has ->
+                v.background = Ui.card(context, has, R.color.bg)
+                (v as TextView).setTextColor(Look.color(context, if (has) R.color.focus_fg else R.color.fg))
+            }
         }
         bar = SoftBar(context)
         root.addView(title, wide())
@@ -124,6 +130,7 @@ class PasswordDialog private constructor(
         })
         window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        Look.paintDialog(this)
         useKeys()
         go(step)
         setOnCancelListener { finished = true; onCancel() }
@@ -147,7 +154,7 @@ class PasswordDialog private constructor(
             Step.NEW -> "At least ${ParentalLock.MIN_LENGTH} digits or letters. If you forget it, it cannot be looked up: only a full reset of the phone removes it."
             Step.AGAIN -> "The same password once more."
         }
-        note.setTextColor(context.getColor(if (problem == null) R.color.dim else R.color.warn))
+        note.painted { setTextColor(Look.color(context, if (problem == null) R.color.dim else R.color.warn)) }
         note.visibility = if (note.text.isEmpty()) View.GONE else View.VISIBLE
         // Another height above the field moves it: back into view.
         input.post { if (input.isFocused) input.requestRectangleOnScreen(Rect(0, 0, input.width, input.height), true) }

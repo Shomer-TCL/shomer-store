@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The Shomer Dark look: quiet dark cards, one blue for focus and action. Every name here is also in values/. -->
+    <color name="bg">#FF0B0E13</color>
+    <color name="surface">#FF161B22</color>
+    <color name="surface_focus">#FF1E2A3C</color>
+    <color name="line">#FF232A35</color>
+    <color name="soft_bar">#FF10141A</color>
+    <color name="fg">#FFF2F4F7</color>
+    <color name="dim">#FF9AA4B2</color>
+    <color name="accent">#FF3D8BFF</color>
+    <color name="accent_fg">#FFFFFFFF</color>
+    <color name="ok">#FF3FB950</color>
+    <color name="warn">#FFFFB020</color>
+    <color name="bad">#FFF26D6F</color>
+    <color name="chip">#FF2A313C</color>
+    <color name="track">#FF2A313C</color>
+    <color name="header_bg">#FF0B0E13</color>
+    <color name="focus_fg">#FFFFFFFF</color>
+    <color name="focus_ring">#FF3D8BFF</color>
+    <color name="chip_accent">#FF6BA6FF</color>
+</resources>

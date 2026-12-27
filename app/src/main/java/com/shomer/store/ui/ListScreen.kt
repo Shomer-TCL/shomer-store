@@ -1,6 +1,7 @@
 package com.shomer.store.ui
 
 import android.app.Activity
+import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.LayerDrawable
 import android.os.Bundle
@@ -65,9 +66,10 @@ abstract class ListScreen : Activity() {
         // before any content, so TCL's MenuBar is never added
         com.shomer.store.TclMenuBar.beforeContent(this)
         super.onCreate(savedInstanceState)
+        Look.refresh(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(getColor(R.color.bg))
+            painted { setBackgroundColor(Look.color(context, R.color.bg)) }
         }
         header = Ui.text(this, 17f, R.color.fg, bold = true).apply {
             id = R.id.screen_title
@@ -109,9 +111,32 @@ abstract class ListScreen : Activity() {
         root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(soft, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, d(30f)))
         setContentView(root)
+        Look.paintPage(this)
+        light = Look.light(this)
     }
 
-    /** Equal tabs under the title: the open one white with a blue line under it. */
+    /** The look this page was last coloured in. */
+    private var light = false
+
+    /** The phone went light or dark, or another theme was chosen: everything on the screen is coloured again in place. */
+    protected fun repaint() {
+        Look.refresh(this)
+        if (light == Look.light(this)) return
+        light = Look.light(this)
+        Look.paintPage(this)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        repaint()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        repaint()
+    }
+
+    /** Equal tabs under the title: the open one bright with a blue line under it. */
     protected fun setTabs(names: List<String>, selected: Int) {
         tabBar.removeAllViews()
         names.forEachIndexed { i, name ->
@@ -122,9 +147,12 @@ abstract class ListScreen : Activity() {
                 gravity = Gravity.CENTER
                 maxLines = 1
                 setPadding(0, d(4f), 0, d(8f))
-                background = LayerDrawable(arrayOf(
-                    ColorDrawable(getColor(if (on) R.color.accent else R.color.line)), ColorDrawable(getColor(R.color.bg)),
-                )).apply { setLayerInset(1, 0, 0, 0, d(if (on) 2f else 1f)) }
+                painted {
+                    setTextColor(Look.color(context, if (on) R.color.fg else R.color.dim))
+                    background = LayerDrawable(arrayOf(
+                        ColorDrawable(Look.color(context, if (on) R.color.accent else R.color.line)), ColorDrawable(Look.color(context, R.color.bg)),
+                    )).apply { setLayerInset(1, 0, 0, 0, d(if (on) 2f else 1f)) }
+                }
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
         tabBar.visibility = View.VISIBLE

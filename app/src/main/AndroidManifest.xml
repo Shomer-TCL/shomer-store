@@ -42,8 +42,8 @@
         android:supportsRtl="true"
         tools:ignore="GoogleAppIndexingWarning">
 
-        <!-- uiMode: the car turns night mode on and off for the whole phone. The Store looks the same in both, and a
-             screen that Android starts anew for it would lose the password or the choice being made. -->
+        <!-- uiMode: the car turns night mode on and off for the whole phone. The Store recolours itself in
+             place for it (ListScreen, Look): a screen that Android starts anew would lose the password or the choice being made. -->
         <activity
             android:name=".MainActivity" android:configChanges="uiMode"
             android:exported="true"
