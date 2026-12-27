@@ -182,9 +182,7 @@ class AppActivity : ListScreen() {
             val about = r.releases.firstNotNullOfOrNull { ReleaseNotes.parse(it.body).about.ifEmpty { null } }
             if (about != null) rows += reading("About", listOf(about))
         }
-        if (e.state?.romUpdate == true) {
-            rows += Row("${e.latestVersion} is out", "This app is built into the phone; the new version comes with the next system update.", kind = Row.Kind.TEXT)
-        }
+        e.state?.waiting?.let { rows += Row("Waits for a restart", "$it goes in when the phone restarts.", kind = Row.Kind.TEXT) }
         if (e.installed) {
             sizeOf(pkg)?.let { rows += Row("Space used", it, kind = Row.Kind.TEXT) }
             val policy = Policy(this)

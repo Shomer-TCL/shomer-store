@@ -9,6 +9,7 @@ import com.shomer.store.core.Catalog
 import com.shomer.store.core.Entry
 import com.shomer.store.core.Parental
 import com.shomer.store.core.Policy
+import com.shomer.store.core.Updater
 import com.shomer.store.dpad.TabKeys
 import com.shomer.store.ui.AppActions
 import com.shomer.store.ui.Bg
@@ -16,6 +17,7 @@ import com.shomer.store.ui.ListDialog
 import com.shomer.store.ui.ListScreen
 import com.shomer.store.ui.Look
 import com.shomer.store.ui.Row
+import com.shomer.store.ui.showSystemNotice
 import com.shomer.store.ui.toastShort
 import java.text.DateFormat
 import java.util.Date
@@ -79,6 +81,7 @@ class MainActivity : ListScreen() {
     override fun onResume() {
         super.onResume()
         if (entries != null) reload(network = false)
+        showSystemNotice(this)
     }
 
     private fun reload(network: Boolean) {
@@ -119,7 +122,7 @@ class MainActivity : ListScreen() {
 
     private fun inTab(which: Int): List<Entry> = entries.orEmpty().filter {
         when (which) {
-            UPDATES -> it.hasUpdate
+            UPDATES -> it.hasUpdate || it.state?.waiting != null
             INSTALLED -> it.installed
             else -> !it.installed
         }
@@ -178,6 +181,7 @@ class MainActivity : ListScreen() {
         val size = latest?.let { actions.sizeLine(it) }?.let { " · $it" } ?: ""
         val sub = when {
             e.hasUpdate -> "${e.installedVersion} → ${e.latestVersion}$size"
+            e.state?.waiting != null -> "${e.state.waiting} goes in at the next restart"
             e.installed -> e.installedVersion?.ifEmpty { e.packageName } ?: e.packageName
             else -> "${e.latestVersion}$size"
         }
@@ -214,14 +218,13 @@ class MainActivity : ListScreen() {
     }
 
     override fun onMenu() {
-        val updates = inTab(UPDATES)
+        val updates = inTab(UPDATES).filter { it.hasUpdate }
         val rows = mutableListOf<Row>()
         if (updates.size > 1 && !Parental.isOn(this)) rows += Row("Update all", "${updates.size} apps, one after another", onClick = {
             tab = UPDATES
             drawHeader()
             drawList(resetFocus = true)
-            // The Store last: its own update ends this one.
-            actions.installAll(updates.sortedBy { it.packageName == packageName })
+            actions.installAll(updates.sortedBy { Updater.turn(this, it.packageName) })
         })
         rows += Row("Check for updates", onClick = { reload(network = true) })
         rows += Row("Parental controls", if (Parental.isOn(this)) "On" else null,

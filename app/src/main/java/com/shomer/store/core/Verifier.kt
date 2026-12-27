@@ -53,6 +53,9 @@ object Verifier {
         if (installed != null) {
             if (code < installed) throw Rejected("Downgrade refused ($code is older than installed $installed)")
             if (code == installed) throw Rejected("This version is already installed")
+            if (SystemUpdate.isSystemApp(context, pkg) && !installedAllowed(context, pkg)) {
+                throw Rejected("The one on the phone has another key, so this can't replace it")
+            }
         }
         info.applicationInfo?.let { ai ->
             ai.sourceDir = apk.path

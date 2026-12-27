@@ -20,7 +20,8 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 object Installer {
 
-    data class Outcome(val ok: Boolean, val message: String)
+    /** [restart]: it is prepared and goes in when the phone restarts ([SystemUpdate]). */
+    data class Outcome(val ok: Boolean, val message: String, val restart: Boolean = false)
 
     private class Waiter { val latch = CountDownLatch(1); @Volatile var outcome = Outcome(false, "No answer") }
 
@@ -92,6 +93,62 @@ object Installer {
             if (sessionId >= 0) waiters.remove(sessionId)
             shut()
         }
+    }
+
+    // ---- system apps that always run: see SystemUpdate ----
+
+    /** PackageManager.INSTALL_STAGED. Android 11 refuses to update a persistent app without it. */
+    private const val INSTALL_STAGED = 0x00200000
+
+    /** A complete session that is not started. Android asks for the install restriction only when it is made. */
+    fun stage(context: Context, apk: File, packageName: String): Int {
+        val installer = context.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setAppPackageName(packageName)
+            setSize(apk.length())
+            setInstallReason(android.content.pm.PackageManager.INSTALL_REASON_USER)
+        }
+        val flags = PackageInstaller.SessionParams::class.java.getField("installFlags")
+        flags.setInt(params, flags.getInt(params) or INSTALL_STAGED)
+        openWindow(context)
+        val id = try { installer.createSession(params) } finally { closeWindow(context) }
+        try {
+            installer.openSession(id).use { session ->
+                apk.inputStream().use { input ->
+                    session.openWrite("base.apk", 0, apk.length()).use { out ->
+                        input.copyTo(out, 64 * 1024)
+                        session.fsync(out)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            abandon(context, id)
+            throw e
+        }
+        return id
+    }
+
+    /** Starts a session made by [stage]. Null when Android has not answered in [waitMs]. */
+    fun commit(context: Context, id: Int, waitMs: Long): Outcome? {
+        val waiter = Waiter().also { waiters[id] = it }
+        return try {
+            context.packageManager.packageInstaller.openSession(id).use { it.commit(resultSender(context, id)) }
+            if (waiter.latch.await(waitMs, TimeUnit.MILLISECONDS)) waiter.outcome else null
+        } catch (e: Exception) {
+            Log.w("ShomerStore", "commit $id", e)
+            Outcome(false, e.message ?: e.javaClass.simpleName)
+        } finally {
+            waiters.remove(id)
+        }
+    }
+
+    /** Still there and not started. */
+    fun isReady(context: Context, id: Int): Boolean =
+        context.packageManager.packageInstaller.getSessionInfo(id)?.isCommitted == false
+
+    fun abandon(context: Context, id: Int) {
+        val installer = context.packageManager.packageInstaller
+        if (installer.getSessionInfo(id) != null) runCatching { installer.abandonSession(id) }
     }
 
     fun uninstall(context: Context, packageName: String): Outcome {

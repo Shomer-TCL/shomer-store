@@ -1,7 +1,6 @@
 package com.shomer.store.core
 
 import android.content.Context
-import android.content.pm.ApplicationInfo
 import android.util.Log
 import com.shomer.store.BuildConfig
 import java.io.File
@@ -24,33 +23,37 @@ object Updater {
         val installedVersionName: String?,
         val installedVersionCode: Long?,
         val newer: List<Release>,
-        /**
-         * The installed app is a persistent system app (like the Store itself up to 0.1.4, on ROM 8).
-         * Android refuses to update those ("Persistent apps are not updateable"), so newer releases
-         * are not offered; they come with the next ROM build.
-         */
-        val romOnly: Boolean = false,
+        /** The version that is prepared and goes in when the phone restarts ([SystemUpdate]); [newer] is newer than that. */
+        val waiting: String? = null,
+        /** The latest version was tried and did not work, so it is not forced again. */
+        val held: Boolean = false,
     ) {
         val installed: Boolean get() = installedVersionName != null
-        val hasUpdate: Boolean get() = installed && newer.isNotEmpty() && !romOnly
-        val forced: Boolean get() = hasUpdate && newer.any { it.force }
-        /** Newer releases exist but can only arrive with a ROM build. */
-        val romUpdate: Boolean get() = installed && newer.isNotEmpty() && romOnly
+        val hasUpdate: Boolean get() = installed && newer.isNotEmpty()
+        val forced: Boolean get() = hasUpdate && !held && newer.any { it.force }
     }
 
-    /** Android won't update a persistent system app (PackageManagerService: "Persistent apps are not updateable"). */
-    fun isRomOnly(appFlags: Int): Boolean =
-        appFlags and ApplicationInfo.FLAG_SYSTEM != 0 && appFlags and ApplicationInfo.FLAG_PERSISTENT != 0
-
     fun state(context: Context, apps: AppReleases): State {
-        val pi = Verifier.installedInfo(context, apps.packageName)
-        if (pi == null) return State(apps, null, null, emptyList())
-        val code = pi.longVersionCode
-        val name = pi.versionName ?: ""
-        val newer = apps.releases.filter { r ->
-            if (r.versionCode != null) r.versionCode > code else Versions.compare(r.versionName, name) > 0
+        val pi = Verifier.installedInfo(context, apps.packageName) ?: return State(apps, null, null, emptyList())
+        return state(apps, pi.versionName ?: "", pi.longVersionCode,
+            SystemUpdate.waiting(context, apps.packageName), SystemUpdate.held(context, apps.packageName))
+    }
+
+    internal fun state(apps: AppReleases, name: String, code: Long, waiting: SystemUpdate.Waiting?, held: SystemUpdate.Held?): State {
+        val overCode = maxOf(code, waiting?.to ?: 0)
+        val overName = if (waiting != null && waiting.to > code) waiting.name else name
+        val isHeld = held?.matches(apps.latest) == true
+        val newer = if (isHeld && held?.hide == true) emptyList() else apps.releases.filter { r ->
+            if (r.versionCode != null) r.versionCode > overCode else Versions.compare(r.versionName, overName) > 0
         }
-        return State(apps, name, code, newer, isRomOnly(pi.applicationInfo?.flags ?: 0))
+        return State(apps, name, code, newer, waiting?.name, isHeld)
+    }
+
+    /** Ordinary apps, then system apps, then the Store, whose own update ends this process. */
+    fun turn(context: Context, pkg: String): Int = when {
+        pkg == context.packageName -> 2
+        SystemUpdate.isSystemApp(context, pkg) -> 1
+        else -> 0
     }
 
     /** Install from a file, and anything else picked by hand, needs parental controls to be off. */
@@ -102,6 +105,7 @@ object Updater {
     /** An update never lets a blocked app out. The Store's own update normally doesn't return: see [SelfUpdate]. */
     private fun installThenBlock(context: Context, apk: File, app: Verifier.Checked, required: Boolean): Installer.Outcome {
         val self = app.packageName == context.packageName
+        if (SystemUpdate.isSystemApp(context, app.packageName)) return SystemUpdate.prepare(context, apk, app, required)
         if (self) {
             if (Parental.carShowing()) return Installer.Outcome(false, "The car is showing an app. Try again when it is done.")
             SelfUpdate.begin(context, app, required)
@@ -141,8 +145,8 @@ object Updater {
     fun runForced(context: Context, shouldStop: () -> Boolean = { false }): String {
         val all = Releases.fetch()
         val summary = RequiredUpdateSummary()
-        // The store last, so its own restart doesn't cut other updates short.
-        val ordered = all.sortedBy { it.packageName == context.packageName }
+        // The store last, so its own restart doesn't cut other updates short. System apps are only prepared here.
+        val ordered = all.sortedBy { turn(context, it.packageName) }
         for (apps in ordered) {
             if (shouldStop()) return summary.display()
             val s = state(context, apps)
@@ -156,7 +160,7 @@ object Updater {
             try {
                 val out = installRequired(context, apps)
                 Log.i(TAG, "forced ${apps.packageName} -> ${apps.latest.versionName}: ${out.message}")
-                if (out.ok) summary.installed("${apps.packageName} ${apps.latest.versionName}") else summary.failed()
+                if (out.ok) summary.installed("${apps.packageName} ${apps.latest.versionName}" + if (out.restart) " (at the next restart)" else "") else summary.failed()
             } catch (e: Exception) {
                 summary.failed()
                 Log.w(TAG, "forced ${apps.packageName} failed", e)

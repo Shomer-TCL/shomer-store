@@ -43,7 +43,7 @@ object Ui {
     /** The colour of a status word. */
     fun chipColor(word: String): Int = when (word.lowercase()) {
         "required" -> R.color.warn
-        "update", "car only" -> R.color.chip_accent
+        "update", "waiting", "car only" -> R.color.chip_accent
         "new", "on" -> R.color.ok
         "blocked" -> R.color.bad
         else -> R.color.dim

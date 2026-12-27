@@ -36,6 +36,7 @@ class AppActions(
         return when {
             latest != null && (e.hasUpdate || !e.installed) && !installsOff(e) ->
                 Primary(if (e.installed) "Update" else "Install") { install(latest, e.label) }
+            e.state?.waiting != null -> Primary("Restart") { askRestart(activity) }
             e.installed && openIntent(e.packageName) != null -> Primary("Open") { open(e.packageName) }
             else -> null
         }
@@ -51,6 +52,7 @@ class AppActions(
     fun badge(e: Entry): String = when {
         e.state?.forced == true -> "Required"
         e.hasUpdate -> "Update"
+        e.state?.waiting != null -> "Waiting"
         !e.installed -> "New"
         else -> "Installed"
     }
@@ -80,9 +82,7 @@ class AppActions(
                 }
             }
         }
-        if (e.state?.romUpdate == true && rel != null) {
-            out += Row("${rel.latest.versionName} is out", "Built into the phone: it comes with the next system update.")
-        }
+        e.state?.waiting?.let { out += Row("Restart now…", "$it goes in when the phone restarts", onClick = { askRestart(activity) }) }
         if (!e.installed) return out
 
         if (openIntent(e.packageName) != null) {
@@ -149,17 +149,20 @@ class AppActions(
     /** One after another; an app that fails is named at the end and the rest go on. */
     fun installAll(all: List<Entry>) {
         val failed = mutableListOf<String>()
+        var restart = false
         fun next(i: Int) {
             if (!screenOpen()) return
             val e = all.getOrNull(i)
             if (e == null) {
-                if (failed.isEmpty()) activity.toastShort("All apps updated")
+                if (restart) askRestart(activity, failed = failed.joinToString(", ").ifEmpty { null })
+                else if (failed.isEmpty()) activity.toastShort("All apps updated")
                 else message("Not updated", failed.joinToString(", "))
                 refresh()
                 return
             }
-            install(e.releases!!.latest, e.label) { ok ->
-                if (!ok) failed += e.label
+            install(e.releases!!.latest, e.label) { out ->
+                if (out?.ok != true) failed += e.label
+                if (out?.restart == true) restart = true
                 next(i + 1)
             }
         }
@@ -167,10 +170,10 @@ class AppActions(
     }
 
     /** [then] takes the place of the message at the end (used by [installAll]). */
-    fun install(r: Release, label: String, then: ((Boolean) -> Unit)? = null) {
+    fun install(r: Release, label: String, then: ((Installer.Outcome?) -> Unit)? = null) {
         if (installPending || !screenOpen()) return
         if (!Updater.mayInstall(activity, r)) {
-            if (then != null) return then(false)
+            if (then != null) return then(null)
             message("Not installed", Parental.INSTALLS_OFF)
             refresh()
             return
@@ -199,7 +202,7 @@ class AppActions(
                 installPending = false
                 screen?.keysBlocked = false
                 inline(r.packageName, null, null)
-                if (then != null) then(res.getOrNull()?.ok == true) else finish(res, "$label ${r.versionName} installed")
+                if (then != null) then(res.getOrNull()) else finish(res, "$label ${r.versionName} installed")
             }
             return
         }
@@ -233,6 +236,7 @@ class AppActions(
         when {
             err is Verifier.Rejected -> message("Not installed", err.message ?: "Refused")
             err != null -> message("Failed", err.message ?: err.javaClass.simpleName)
+            res.getOrNull()?.restart == true -> askRestart(activity)
             res.getOrNull()?.ok == true -> activity.toastShort(okText)
             else -> message("Failed", res.getOrNull()?.message ?: "Unknown error")
         }

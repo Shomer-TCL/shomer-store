@@ -17,6 +17,9 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
 
+    <!-- To see whether an updated system app stays up (SystemUpdate). Android 11 still honours it for apps in priv-app. -->
+    <uses-permission android:name="android.permission.GET_TASKS" />
+
     <!-- Car's own (signature): to have it end a car session before parental controls block it. -->
     <uses-permission android:name="com.shomer.aare.permission.CAR_APPS" />
 

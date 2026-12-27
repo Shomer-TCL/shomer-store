@@ -6,9 +6,9 @@ import org.junit.Test
 class InstallAdmissionTest {
     private fun release(v: Long, force: Boolean = false, pkg: String = "test.dummy.reader") =
         Release(pkg, v.toString(), v, force, "https://example.invalid/a.apk", null, 0, "v$v", "Test")
-    private fun state(apps: AppReleases, installed: Long?, romOnly: Boolean = false) =
+    private fun state(apps: AppReleases, installed: Long?, held: Boolean = false) =
         Updater.State(apps, installed?.toString(), installed,
-            if (installed == null) emptyList() else apps.releases.filter { it.versionCode!! > installed }, romOnly)
+            if (installed == null) emptyList() else apps.releases.filter { it.versionCode!! > installed }, held = held)
 
     @Test fun manualReadsLivePolicyAtStagingAndBeforeNewInstall() {
         var on: Boolean? = false
@@ -46,7 +46,7 @@ class InstallAdmissionTest {
         assertFalse(InstallAdmission.requiredLatest(live, release(4, true, "test.dummy.other")))
         assertFalse(InstallAdmission.requiredLatest(state(apps, 3), latest))
         assertFalse(InstallAdmission.requiredLatest(state(apps, null), latest))
-        assertFalse(InstallAdmission.requiredLatest(state(apps, 2, true), latest))
+        assertFalse(InstallAdmission.requiredLatest(state(apps, 2, held = true), latest))
         val noForce = AppReleases(latest.packageName, listOf(latest, release(3), release(2)))
         assertFalse(InstallAdmission.requiredLatest(state(noForce, 2), latest))
         var current = live

@@ -1,0 +1,73 @@
+name: System app updates
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  system-updates:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: 'platform-tools platforms;android-36'
+      - uses: gradle/actions/wrapper-validation@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' || github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
+          gradle-home-cache-includes: |
+            caches/modules-2
+      - name: Sign everything with the emulator's own public platform key
+        # Google publishes this key for test images; no phone uses it. It gives the apps the rights they have on
+        # the phone, where the ROM's platform key signs them.
+        run: |
+          mkdir -p "$HOME/.android" key
+          for f in platform.pk8 platform.x509.pem; do
+            curl -fsS --retry 5 --retry-delay 5 "https://android.googlesource.com/platform/build/+/refs/heads/android11-release/target/product/security/$f?format=TEXT" | base64 -d > "key/$f"
+          done
+          openssl pkcs8 -inform DER -nocrypt -in key/platform.pk8 -out key/platform.pem
+          openssl pkcs12 -export -inkey key/platform.pem -in key/platform.x509.pem -name androiddebugkey \
+            -passout pass:android -out "$HOME/.android/debug.keystore"
+          if [ -n "${XDG_CONFIG_HOME:-}" ]; then
+            mkdir -p "$XDG_CONFIG_HOME/.android"
+            cp "$HOME/.android/debug.keystore" "$XDG_CONFIG_HOME/.android/"
+          fi
+      - name: Unit tests, and a debug APK that reads the app list from this runner
+        run: bash .github/scripts/gradle-retry.sh --no-daemon :app:testDebugUnitTest :app:assembleDebug -PSTORE_API_BASE=http://10.0.2.2:8099
+      - name: Build the small test apps
+        run: bash scripts/testapps/build.sh testapps-out
+      - name: Allow runner group to use KVM
+        run: |
+          sudo chown root:"$(id -gn)" /dev/kvm
+          sudo chmod 0660 /dev/kvm
+      - name: Free runner disk for the emulator
+        # The emulator needs about 7.4 GB for its default data partition; runners now
+        # have 4-7 GB free. Drop preinstalled toolchains this job never uses.
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost "$AGENT_TOOLSDIRECTORY/CodeQL"; df -h /
+      - name: The Store updates the emulator's System UI, with real restarts
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: default
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -logcat *:V -logcat-output guest-logcat.txt
+          script: python3 scripts/system-updates-e2e.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: system-updates
+          path: |
+            smoke-out
+            guest-logcat.txt
+          retention-days: 5

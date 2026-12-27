@@ -11,6 +11,7 @@ import com.shomer.store.ui.BusyDialog
 import com.shomer.store.ui.ListDialog
 import com.shomer.store.ui.ListScreen
 import com.shomer.store.ui.Row
+import com.shomer.store.ui.askRestart
 import com.shomer.store.ui.toastShort
 import java.io.File
 
@@ -129,7 +130,8 @@ class FilePickerActivity : ListScreen() {
                     res.getOrNull()?.ok == true -> null
                     else -> "Failed: ${res.getOrNull()?.message}"
                 }
-                if (text == null) toastShort("Installed") else ListDialog(this, text, listOf(Row("OK", onClick = {}))).show()
+                if (res.getOrNull()?.restart == true) askRestart(this)
+                else if (text == null) toastShort("Installed") else ListDialog(this, text, listOf(Row("OK", onClick = {}))).show()
             }
         }
     }

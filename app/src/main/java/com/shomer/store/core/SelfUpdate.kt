@@ -61,6 +61,8 @@ internal object SelfUpdate {
     private fun clearLeftovers(c: Context) {
         for (dir in listOf("dl", "local")) File(c.cacheDir, dir).listFiles()?.forEach { it.delete() }
         val installer = c.packageManager.packageInstaller
-        for (s in installer.mySessions) if (!s.isCommitted) runCatching { installer.abandonSession(s.sessionId) }
+        // A system app's update waits for the next restart on purpose.
+        val waiting = SystemUpdate.all(c).map { it.session }
+        for (s in installer.mySessions) if (!s.isCommitted && s.sessionId !in waiting) runCatching { installer.abandonSession(s.sessionId) }
     }
 }

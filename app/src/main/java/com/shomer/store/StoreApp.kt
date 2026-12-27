@@ -9,6 +9,7 @@ import com.shomer.store.core.Config
 import com.shomer.store.core.Guard
 import com.shomer.store.core.Parental
 import com.shomer.store.core.SelfUpdate
+import com.shomer.store.core.SystemUpdate
 import com.shomer.store.core.UpdateJobService
 import com.shomer.store.core.parentalAsync
 
@@ -20,6 +21,7 @@ class StoreApp : Application() {
         // Before the first sweep, or that would bring blocked apps of ours back.
         Config.heldBack = { Parental.heldBack(this) }
         SelfUpdate.onStart(this)
+        SystemUpdate.onStart(this)
         // OwnerService keeps the process running, so this receiver sees every install as it happens.
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
