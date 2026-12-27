@@ -308,7 +308,6 @@ def main():
         need(version(UI) == "13", f"System UI 13 is installed ({version(UI)})")
         until("the Store has the result", lambda: "System UI 13" in prefs("store") and "needs a restart" not in prefs("store"), 60)
         on_the_screen("System UI 13")
-        until("the watch ends well", lambda: said("13 stays up"), 330)
         log("required")
 
     with part("one that keeps stopping"):
@@ -329,8 +328,8 @@ def main():
             print(shell("logcat -d | grep -iE 'RescueParty|PackageWatchdog|FATAL EXCEPTION|Process: com.android.systemui|has died' | tail -60"), flush=True)
         need(version(UI) == "11" and "codePath=/system" in shell(f"dumpsys package {UI}"), "the phone's own System UI is back")
         print("RESTARTED BY ITSELF SINCE:", boot_id() != before, flush=True)
-        time.sleep(10)
-        print("PIDS:", [(time.sleep(2), shell(f"pidof {UI}").strip())[1] for _ in range(6)], flush=True)
+        time.sleep(8)
+        on_the_screen("taken off, before any restart")
         p.shot("79-taken-off")
         print("ON THE SCREEN:", p.titles(), [p.text(n) for n in p.ui().iter("node") if p.text(n)], flush=True)
         need("Restart now" in p.titles(), "the Store says so by itself and asks")

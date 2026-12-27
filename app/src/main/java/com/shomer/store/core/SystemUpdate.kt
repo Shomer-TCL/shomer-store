@@ -224,7 +224,7 @@ internal object SystemUpdate {
                 store.edit().putString("lastForced", line).commit()
             }
             // This early nothing is on the screen yet.
-            if (!w.required || end == End.FAILED) Handler(Looper.getMainLooper()).postDelayed({ Toast.makeText(c, line, Toast.LENGTH_LONG).show() }, 15_000)
+            Handler(Looper.getMainLooper()).postDelayed({ Toast.makeText(c, line, Toast.LENGTH_LONG).show() }, 15_000)
         }.onFailure { Log.w(TAG, "after a start: ${w.pkg}", it) }
         // A required one nobody has put in yet: right after a start is the best moment to ask, once each time.
         if (all(c).any { it.required && it.boot == 0 } && prefs(c).getInt("askedBoot", 0) != bootCount(c)) {
@@ -252,13 +252,25 @@ internal object SystemUpdate {
         val end = SystemClock.elapsedRealtime() + WATCH_MS
         while (SystemClock.elapsedRealtime() < end) {
             val pid = am.runningAppProcesses.orEmpty().firstOrNull { it.processName == name }?.pid ?: 0
-            if (restarts.seen(pid, SystemClock.elapsedRealtime())) return takeOff(c, w)
+            if (restarts.seen(pid, SystemClock.elapsedRealtime())) return takeOff(c, w, name)
+            if (closeCrashBox(c, am, name)) Log.w(TAG, "${w.pkg} ${w.name} stopped")
             Thread.sleep(400)
         }
         Log.i(TAG, "${w.pkg} ${w.name} stays up")
     }
 
-    private fun takeOff(c: Context, w: Waiting) {
+    /**
+     * Android's own box "keeps stopping". The stopped app starts again only when the box is closed, so without a status
+     * bar until then; it also lies on top of the Store's question.
+     */
+    private fun closeCrashBox(c: Context, am: ActivityManager, name: String): Boolean {
+        val stopped = am.processesInErrorState.orEmpty()
+            .any { it.processName == name && it.condition == ActivityManager.ProcessErrorStateInfo.CRASHED }
+        if (stopped) c.sendBroadcast(Intent(Intent.ACTION_CLOSE_SYSTEM_DIALOGS))
+        return stopped
+    }
+
+    private fun takeOff(c: Context, w: Waiting, name: String) {
         Log.w(TAG, "${w.pkg} ${w.name} keeps stopping: taking it off")
         val flags = Verifier.installedInfo(c, w.pkg)?.applicationInfo?.flags ?: 0
         if (flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP == 0) return // nothing under it to go back to
@@ -274,6 +286,12 @@ internal object SystemUpdate {
             if (blocked) runCatching { dpm.setUninstallBlocked(admin, w.pkg, true) }
         }
         Log.w(TAG, "${w.pkg} ${w.name} taken off: ${out.message}")
+        // The box can come up a moment after the last crash.
+        val am = c.getSystemService(ActivityManager::class.java)
+        repeat(8) {
+            Thread.sleep(500)
+            closeCrashBox(c, am, name)
+        }
         val text = if (out.ok) "${w.label} ${w.name} kept stopping, so the phone's own one is back."
             else "${w.label} ${w.name} keeps stopping and could not be taken off: ${out.message}"
         c.getSharedPreferences("store", Context.MODE_PRIVATE).edit().putString("lastForced", "${w.label} ${w.name} was taken off again").commit()
