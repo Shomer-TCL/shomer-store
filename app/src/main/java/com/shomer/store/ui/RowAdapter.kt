@@ -159,6 +159,7 @@ class RowAdapter(
             })
             setPadding(d(8f), d(6f), d(8f), d(6f))
             isFocusable = true
+            defaultFocusHighlightEnabled = false
             isFocusableInTouchMode = true
         }
         val icon = ImageView(context).apply {

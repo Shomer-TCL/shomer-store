@@ -7,6 +7,8 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:colorAccent">@color/accent</item>
         <item name="android:windowLightStatusBar">true</item>
+        <!-- The focus has its own fill and ring; without this Android lays a shade over them. -->
+        <item name="android:defaultFocusHighlightEnabled">false</item>
     </style>
     <style name="StoreDialog" parent="android:Theme.DeviceDefault.Light.Dialog.NoActionBar">
         <item name="android:windowBackground">@drawable/dialog_bg</item>

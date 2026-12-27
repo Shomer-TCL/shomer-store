@@ -1,5 +1,5 @@
 {"screens": [
- {"name": "01-updates", "start": "am start -W -n com.shomer.store/.MainActivity", "keys": ["sleep 5"]},
+ {"name": "01-updates", "start": "am force-stop com.shomer.store; rm -f /data/data/com.shomer.store/shared_prefs/store.xml; am start -W -n com.shomer.store/.MainActivity", "keys": ["sleep 7"]},
  {"name": "02-installed", "keys": ["DPAD_RIGHT", "sleep 1", "DPAD_DOWN"]},
  {"name": "03-new", "keys": ["DPAD_RIGHT", "sleep 1"]},
  {"name": "04-app-options", "keys": ["DPAD_LEFT", "sleep 1", "sh:input keyevent --longpress KEYCODE_DPAD_CENTER", "sleep 1"]},
@@ -10,7 +10,7 @@
  {"name": "09-app-page", "start": "am start -W -n com.shomer.store/.AppActivity --es pkg com.shomer.test.radio", "keys": ["sleep 3"]},
  {"name": "10-app-page-lower", "keys": ["DPAD_DOWN", "DPAD_DOWN"]},
  {"name": "11-app-page-end", "keys": ["DPAD_DOWN", "DPAD_DOWN", "DPAD_DOWN", "DPAD_DOWN", "DPAD_DOWN", "DPAD_DOWN"]},
- {"name": "12-app-page-required", "start": "am start -W -n com.shomer.store/.AppActivity --es pkg com.shomer.test.games", "keys": ["sleep 3", "DPAD_DOWN"]},
+ {"name": "12-app-page-text-focused", "start": "am start -W -n com.shomer.store/.AppActivity --es pkg com.shomer.test.games", "keys": ["sleep 3", "DPAD_DOWN"]},
  {"name": "13-permissions", "start": "am start -W -n com.shomer.store/.PermissionsActivity --es pkg com.android.contacts", "keys": ["sleep 2", "DPAD_DOWN"]},
  {"name": "14-file-picker", "start": "am start -W -n com.shomer.store/.FilePickerActivity", "keys": ["sleep 2", "DPAD_DOWN"]},
  {"name": "15-password-new", "start": "am force-stop com.shomer.store; rm -f /data/data/com.shomer.store/shared_prefs/parental_lock.xml; am start -W -n com.shomer.store/.ParentalActivity", "keys": ["sleep 1"]},

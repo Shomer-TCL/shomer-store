@@ -44,7 +44,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
-publish("com.shomer.test.games", "Games", "2.0", force=True)
+# None is required: the Store would start to put it on at once, over its own pictures.
+publish("com.shomer.test.games", "Games", "2.0")
 publish("com.shomer.test.radio", "Radio", "2.0")
 publish("com.shomer.test.maps", "Maps", "1.0")
 threading.Thread(target=http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever, daemon=True).start()
@@ -57,6 +58,7 @@ for apk in ("com.shomer.test.games-1.0", "com.shomer.test.radio-1.0", "com.shome
 assert "Success" in adb("install", "-t", "-g", str(next(Path("app/build/outputs/apk/debug").glob("*.apk"))))
 adb("shell", "wm size 240x320; wm density 160; settings put system screen_off_timeout 1800000; wm dismiss-keyguard")
 adb("shell", "svc wifi enable")
+adb("shell", f"appops set {STORE} REQUEST_INSTALL_PACKAGES allow")
 adb("shell", "settings delete secure enabled_input_methods; settings delete secure default_input_method")
 adb("shell", "mkdir -p /sdcard/Download/Music /sdcard/Download/Books")
 adb("push", str(APPS / "com.shomer.test.maps-1.0.apk"), "/sdcard/Download/maps.apk")

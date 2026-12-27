@@ -102,6 +102,7 @@ class PasswordDialog private constructor(
         keys = Ui.text(context, 13f, R.color.fg, bold = true).apply {
             id = R.id.password_keys
             isFocusable = true
+            defaultFocusHighlightEnabled = false
             setPadding(d(10f), d(8f), d(10f), d(9f))
         }
         for (view in listOf(input, keys)) {
