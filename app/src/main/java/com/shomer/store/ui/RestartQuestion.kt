@@ -25,7 +25,7 @@ internal fun askRestart(activity: Activity, lead: String? = null, failed: String
                 }
             }
         }),
-        Row("Later", "It waits in the Store.", onClick = {}),
+        Row("Later", if (waiting.isEmpty()) null else "It waits in the Store.", onClick = {}),
     )
     if (failed != null) rows += Row("Not updated", failed)
     ListDialog(activity, text, rows).show()

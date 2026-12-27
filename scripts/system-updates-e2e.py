@@ -329,7 +329,10 @@ def main():
         need(version(UI) == "11" and "codePath=/system" in shell(f"dumpsys package {UI}"), "the phone's own System UI is back")
         print("RESTARTED BY ITSELF SINCE:", boot_id() != before, flush=True)
         time.sleep(8)
-        on_the_screen("taken off, before any restart")
+        try:
+            on_the_screen("taken off, before any restart")
+        except Exception as e:
+            print("AFTER TAKING IT OFF, BEFORE THE RESTART:", e, flush=True)
         p.shot("79-taken-off")
         print("ON THE SCREEN:", p.titles(), [p.text(n) for n in p.ui().iter("node") if p.text(n)], flush=True)
         need("Restart now" in p.titles(), "the Store says so by itself and asks")

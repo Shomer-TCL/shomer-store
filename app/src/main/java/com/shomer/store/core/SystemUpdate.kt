@@ -35,6 +35,7 @@ import java.util.concurrent.TimeUnit
 internal object SystemUpdate {
     private const val TAG = "ShomerUpdater"
     private const val FILE = "system_updates"
+    private const val SYSTEM_UI = "com.android.systemui"
     private const val WATCH_MS = 5 * 60 * 1000L
 
     /** [boot]: the phone's start number in which the session was started, 0 before that. */
@@ -292,6 +293,12 @@ internal object SystemUpdate {
             Thread.sleep(500)
             closeCrashBox(c, am, name)
         }
+        // Android may start System UI only for its wallpaper by now. This service draws the status bar; it is what
+        // Android itself starts when the phone starts, and starting it twice does nothing.
+        if (out.ok && w.pkg == SYSTEM_UI) runCatching {
+            val started = c.startService(Intent().setClassName(SYSTEM_UI, "$SYSTEM_UI.SystemUIService"))
+            Log.i(TAG, "status bar: ${started != null}")
+        }.onFailure { Log.w(TAG, "status bar", it) }
         val text = if (out.ok) "${w.label} ${w.name} kept stopping, so the phone's own one is back."
             else "${w.label} ${w.name} keeps stopping and could not be taken off: ${out.message}"
         c.getSharedPreferences("store", Context.MODE_PRIVATE).edit().putString("lastForced", "${w.label} ${w.name} was taken off again").commit()
