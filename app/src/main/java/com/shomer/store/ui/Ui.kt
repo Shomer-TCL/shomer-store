@@ -21,11 +21,11 @@ object Ui {
             cornerRadius = dp(c, 8f).toFloat()
             setColor(Look.color(c, if (focused) R.color.surface_focus else fill))
             if (focused) setStroke(dp(c, 2f), Look.color(c, R.color.focus_ring))
-            // Cream on cream: a hairline sets the card off the page.
+            // Light on light: a hairline sets the card off the page.
             else if (Look.light(c) && fill != R.color.accent) setStroke(dp(c, 1f), Look.color(c, R.color.line))
         }
 
-    /** The focused main button: in the light look a dark ring with a cream gap, as dark on blue alone hardly shows. */
+    /** The focused main button: in the light look a dark ring with a light gap, as dark on blue alone hardly shows. */
     fun focusedButton(c: Context): Drawable {
         if (!Look.light(c)) return card(c, false, R.color.accent).apply { setStroke(dp(c, 2f), Look.color(c, R.color.fg)) }
         val ring = card(c, false, R.color.surface).apply { setStroke(dp(c, 2f), Look.color(c, R.color.focus_fg)) }

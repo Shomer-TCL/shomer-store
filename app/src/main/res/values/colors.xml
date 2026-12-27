@@ -1,22 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The Shomer Light look: cream pages and cards, one blue for focus and action. -->
-    <color name="bg">#FFF3ECDD</color>
-    <color name="surface">#FFFBF6EA</color>
-    <color name="surface_focus">#FFBDD3EE</color>
-    <color name="line">#FFDDD3BE</color>
-    <color name="soft_bar">#FFE8DFCC</color>
-    <color name="fg">#FF1C222B</color>
-    <color name="dim">#FF565E6B</color>
-    <color name="accent">#FF1F5FBF</color>
+    <!-- The Shomer Light look: light bluish white pages and cards, one blue for focus and action. -->
+    <color name="bg">#FFE2ECF7</color>
+    <color name="surface">#FFF1F7FD</color>
+    <color name="surface_focus">#FFA9CBF1</color>
+    <color name="line">#FFBFD1E6</color>
+    <color name="soft_bar">#FFCFDFF0</color>
+    <color name="fg">#FF14202E</color>
+    <color name="dim">#FF4C5B70</color>
+    <color name="accent">#FF1B57B0</color>
     <color name="accent_fg">#FFFFFFFF</color>
-    <color name="ok">#FF1B6E32</color>
-    <color name="warn">#FF7D5200</color>
-    <color name="bad">#FFB3261E</color>
-    <color name="chip">#FFEDE4D1</color>
-    <color name="track">#FFDDD3BE</color>
-    <color name="header_bg">#FFF3ECDD</color>
+    <color name="ok">#FF17652C</color>
+    <color name="warn">#FF744B00</color>
+    <color name="bad">#FFAE231B</color>
+    <color name="chip">#FFD5E3F2</color>
+    <color name="track">#FFBFD1E6</color>
+    <color name="header_bg">#FFE2ECF7</color>
     <color name="focus_fg">#FF0A2540</color>
-    <color name="focus_ring">#FF1F5FBF</color>
-    <color name="chip_accent">#FF1F5FBF</color>
+    <color name="focus_ring">#FF1B57B0</color>
+    <color name="chip_accent">#FF1B57B0</color>
 </resources>
