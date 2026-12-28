@@ -7,9 +7,9 @@ permissions:
   contents: read
 
 jobs:
-  system-updates:
+  build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,6 +46,67 @@ jobs:
         run: bash .github/scripts/gradle-retry.sh --no-daemon :app:testDebugUnitTest :app:assembleDebug -PSTORE_API_BASE=http://10.0.2.2:8099
       - name: Build the small test apps
         run: bash scripts/testapps/build.sh testapps-out
+      - name: Package the exact APKs and fixtures (never signing keys)
+        shell: bash
+        run: |
+          mkdir native-inputs
+          cp --parents app/build/outputs/apk/debug/*.apk testapps-out/*.apk testapps-out/agent.jar native-inputs/
+          printf '%s\n' "$GITHUB_SHA" > native-inputs/candidate.sha
+          printf '%s\n' "$GITHUB_RUN_ID" > native-inputs/run.id
+          (cd native-inputs && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+      - name: Upload exact build inputs for the native jobs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-inputs-${{ github.run_id }}
+          path: native-inputs/
+          retention-days: 5
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  system-updates:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: 'platform-tools platforms;android-36'
+      - name: Download exact build inputs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: native-inputs-${{ github.run_id }}
+          path: native-inputs/
+      - name: Check candidate and all fixture hashes
+        shell: bash
+        run: |
+          test "$(cat native-inputs/candidate.sha)" = "$GITHUB_SHA"
+          test "$(cat native-inputs/run.id)" = "$GITHUB_RUN_ID"
+          (cd native-inputs && sha256sum --check --strict SHA256SUMS)
+          cp -a native-inputs/app/. app/
+          cp -a native-inputs/testapps-out .
+      - name: Sign everything with the emulator's own public platform key
+        # Google publishes this key for test images; no phone uses it. It gives the apps the rights they have on
+        # the phone, where the ROM's platform key signs them.
+        run: |
+          mkdir -p "$HOME/.android" key
+          for f in platform.pk8 platform.x509.pem; do
+            curl -fsS --retry 5 --retry-delay 5 "https://android.googlesource.com/platform/build/+/refs/heads/android11-release/target/product/security/$f?format=TEXT" | base64 -d > "key/$f"
+          done
+          openssl pkcs8 -inform DER -nocrypt -in key/platform.pk8 -out key/platform.pem
+          openssl pkcs12 -export -inkey key/platform.pem -in key/platform.x509.pem -name androiddebugkey \
+            -passout pass:android -out "$HOME/.android/debug.keystore"
+          if [ -n "${XDG_CONFIG_HOME:-}" ]; then
+            mkdir -p "$XDG_CONFIG_HOME/.android"
+            cp "$HOME/.android/debug.keystore" "$XDG_CONFIG_HOME/.android/"
+          fi
       - name: Allow runner group to use KVM
         run: |
           sudo chown root:"$(id -gn)" /dev/kvm
@@ -66,7 +127,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: system-updates
+          name: system-updates-${{ github.run_attempt }}
           path: |
             smoke-out
             guest-logcat.txt

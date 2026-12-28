@@ -16,7 +16,7 @@ on:
         type: boolean
         default: false
       reuse_failed_catalog_run:
-        description: Reuse exact failed full Store run 52341539968 and retest only failed groups (test-only repair)
+        description: Reuse an explicitly pinned failed full Store run (52341539968 or 52379245356), only failed groups
         type: string
         required: false
         default: ''
@@ -58,7 +58,7 @@ jobs:
           for selected in "$SHORT" "$SELF_UPDATE" "$OWN_APPS"; do
             if [[ "$selected" == true ]]; then count=$((count+1)); fi
           done
-          if [[ -n "$REUSE" && "$REUSE" != 52341539968 ]]; then
+          if [[ -n "$REUSE" && "$REUSE" != 52341539968 && "$REUSE" != 52379245356 ]]; then
             echo 'Only the exact original Store run is allowed for this repair.' >&2
             exit 1
           fi
@@ -83,10 +83,20 @@ jobs:
           EARLY_CATALOG_ONLY: ${{ inputs.early_catalog_only }}
         run: |
           set -euo pipefail
-          [[ "$PRIOR" == 52341539968 ]]
-          base=85f337011d7c44a98d182d4c3dad7c211e3027cd
-          artifact=18069591644
-          digest=sha256:71240f9c3c2bde163466c289e9953d2f6bc693225c11abd1323ee8d0b0d81ea9
+          case "$PRIOR" in
+            52341539968)
+              base=85f337011d7c44a98d182d4c3dad7c211e3027cd
+              artifact=18069591644
+              digest=sha256:71240f9c3c2bde163466c289e9953d2f6bc693225c11abd1323ee8d0b0d81ea9
+              ;;
+            52379245356)
+              [[ "$EARLY_CATALOG_ONLY" != true ]]
+              base=e6930ec9e1afda98f889ad7b3ee54b3697a266b3
+              artifact=18086185843
+              digest=sha256:7b27a7519a3fb2f625554c9430d2592a687c408fda8f0fd7afa4d8e9a5b20697
+              ;;
+            *) exit 1 ;;
+          esac
           prior=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PRIOR")
           jq -e --arg base "$base" '.head_sha == $base and .run_attempt == 1 and .event == "workflow_dispatch" and .path == ".github/workflows/android-e2e.yml"' <<< "$prior" >/dev/null
           if [[ "$EARLY_CATALOG_ONLY" == true ]]; then
@@ -96,27 +106,46 @@ jobs:
           fi
           git merge-base --is-ancestor "$base" "$GITHUB_SHA"
           git diff --name-only "$base" "$GITHUB_SHA" > "$RUNNER_TEMP/store-reuse-changes.txt"
-          while IFS= read -r file; do
-            case "$file" in
-              .github/workflows/android-e2e.yml|scripts/catalog-refresh-e2e.py) ;;
-              *) echo "Cannot reuse APK or unchanged device results: changed $file" >&2; exit 1 ;;
-            esac
-          done < "$RUNNER_TEMP/store-reuse-changes.txt"
-          grep -Fx 'scripts/catalog-refresh-e2e.py' "$RUNNER_TEMP/store-reuse-changes.txt"
-          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PRIOR/jobs?filter=latest&per_page=100")
-          jq -e '[.jobs[] | select(.name=="Shared Store APK, unit tests and fixtures") | [.id,.status,.conclusion]] == [[161885885299,"completed","success"]]' <<< "$jobs" >/dev/null
-          expected='["catalog","offline-upgrade","parental-owner","own-apps","self-update"]'
-          jq -e --argjson expected "$expected" '[.jobs[] | select(.name|startswith("Android 11 / ")) | .name|sub("^Android 11 / ";"")] | sort == ($expected|sort)' <<< "$jobs" >/dev/null
-          jq -e '[.jobs[] | select(.name=="Android 11 / catalog") | [.id,.status,.conclusion]] == [[161887742780,"completed","failure"]]' <<< "$jobs" >/dev/null
-          if [[ "$EARLY_CATALOG_ONLY" == true ]]; then
-            # No outcome is inherited for any other group, whether pending, passed or failed.
-            groups='["catalog"]'
-            echo 'Catalog-only retest: the original four other groups must still be checked separately.'
+          if [[ "$PRIOR" == 52379245356 ]]; then
+            while IFS= read -r file; do
+              case "$file" in
+                .github/workflows/android-e2e.yml|scripts/self-update-e2e.py) ;;
+                .github/workflows/phone-e2e.yml|.github/workflows/system-updates.yml|.github/workflows/theme-pictures.yml|.github/workflows/release-unsigned.yml) ;;
+                *) echo "Cannot reuse APK or unchanged device results: changed $file" >&2; exit 1 ;;
+              esac
+            done < "$RUNNER_TEMP/store-reuse-changes.txt"
+            grep -Fx 'scripts/self-update-e2e.py' "$RUNNER_TEMP/store-reuse-changes.txt"
+            jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PRIOR/jobs?filter=latest&per_page=100")
+            jq -e '[.jobs[]|select(.name=="Shared Store APK, unit tests and fixtures")|[.id,.status,.conclusion]] == [[162015221735,"completed","success"]]' <<< "$jobs" >/dev/null
+            expected='["catalog","offline-upgrade","parental-owner","own-apps","self-update","install-progress"]'
+            jq -e --argjson expected "$expected" '[.jobs[]|select(.name|startswith("Android 11 / "))|.name|sub("^Android 11 / ";"")]|sort==($expected|sort)' <<< "$jobs" >/dev/null
+            jq -e '[.jobs[]|select(.name=="Android 11 / self-update")|[.id,.status,.conclusion]] == [[162016796778,"completed","failure"]]' <<< "$jobs" >/dev/null
+            jq -e '[.jobs[]|select((.name|startswith("Android 11 / ")) and .name!="Android 11 / self-update")|[.id,.status,.conclusion]]|sort == ([[162016796627,"completed","success"],[162016796636,"completed","success"],[162016796664,"completed","success"],[162016796743,"completed","success"],[162016796796,"completed","success"]]|sort)' <<< "$jobs" >/dev/null
+            jq -e '[.jobs[]|select(.name=="All mandatory Store Android 11 groups passed")|[.status,.conclusion]] == [["completed","failure"]]' <<< "$jobs" >/dev/null
+            groups='["self-update"]'
           else
-            jq -e '[.jobs[] | select(.name=="All mandatory Store Android 11 groups passed") | [.status,.conclusion]] == [["completed","failure"]]' <<< "$jobs" >/dev/null
-            jq -e '[.jobs[]|select(.name|startswith("Android 11 / "))]|all(.status=="completed" and (.conclusion=="success" or .conclusion=="failure"))' <<< "$jobs" >/dev/null
-            groups=$(jq -c '[.jobs[] | select((.name|startswith("Android 11 / ")) and .conclusion=="failure") | .name|sub("^Android 11 / ";"")]' <<< "$jobs")
-            jq -e 'index("catalog") != null' <<< "$groups" >/dev/null
+            while IFS= read -r file; do
+              case "$file" in
+                .github/workflows/android-e2e.yml|scripts/catalog-refresh-e2e.py) ;;
+                *) echo "Cannot reuse APK or unchanged device results: changed $file" >&2; exit 1 ;;
+              esac
+            done < "$RUNNER_TEMP/store-reuse-changes.txt"
+            grep -Fx 'scripts/catalog-refresh-e2e.py' "$RUNNER_TEMP/store-reuse-changes.txt"
+            jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PRIOR/jobs?filter=latest&per_page=100")
+            jq -e '[.jobs[] | select(.name=="Shared Store APK, unit tests and fixtures") | [.id,.status,.conclusion]] == [[161885885299,"completed","success"]]' <<< "$jobs" >/dev/null
+            expected='["catalog","offline-upgrade","parental-owner","own-apps","self-update"]'
+            jq -e --argjson expected "$expected" '[.jobs[] | select(.name|startswith("Android 11 / ")) | .name|sub("^Android 11 / ";"")] | sort == ($expected|sort)' <<< "$jobs" >/dev/null
+            jq -e '[.jobs[] | select(.name=="Android 11 / catalog") | [.id,.status,.conclusion]] == [[161887742780,"completed","failure"]]' <<< "$jobs" >/dev/null
+            if [[ "$EARLY_CATALOG_ONLY" == true ]]; then
+              # No outcome is inherited for any other group, whether pending, passed or failed.
+              groups='["catalog"]'
+              echo 'Catalog-only retest: the original four other groups must still be checked separately.'
+            else
+              jq -e '[.jobs[] | select(.name=="All mandatory Store Android 11 groups passed") | [.status,.conclusion]] == [["completed","failure"]]' <<< "$jobs" >/dev/null
+              jq -e '[.jobs[]|select(.name|startswith("Android 11 / "))]|all(.status=="completed" and (.conclusion=="success" or .conclusion=="failure"))' <<< "$jobs" >/dev/null
+              groups=$(jq -c '[.jobs[] | select((.name|startswith("Android 11 / ")) and .conclusion=="failure") | .name|sub("^Android 11 / ";"")]' <<< "$jobs")
+              jq -e 'index("catalog") != null' <<< "$groups" >/dev/null
+            fi
           fi
           original=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact")
           jq -e --arg base "$base" --arg digest "$digest" --argjson prior "$PRIOR" '.name=="store-e2e-inputs" and .expired==false and .digest==$digest and .workflow_run.id==$prior and .workflow_run.head_sha==$base' <<< "$original" >/dev/null

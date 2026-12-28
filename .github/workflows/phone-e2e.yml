@@ -23,9 +23,9 @@ env:
   OTHERS: ${{ github.ref_name == 'main' && 'main' || 'full-parental' }}
 
 jobs:
-  phone:
+  build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 200
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,6 +54,14 @@ jobs:
             mkdir -p "$XDG_CONFIG_HOME/.android"
             cp "$HOME/.android/debug.keystore" "$XDG_CONFIG_HOME/.android/"
           fi
+      - name: Check out the exact companion sources once
+        run: |
+          mkdir -p others
+          for r in shomer-launcher shomer-settings AARE; do
+            git clone -q --depth 1 -b "$OTHERS" "https://github.com/Shomer-TCL/$r" "others/$r"
+          done
+          git clone -q --depth 1 -b "$OTHERS" https://github.com/Shomer-TCL/DumberKit-Contacts others/contacts
+          for r in others/*; do git -C "$r" rev-parse HEAD; done
       - name: Restore Gradle and pinned Maven dependency caches
         id: shomer_dependencies
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
@@ -62,7 +70,7 @@ jobs:
             ~/.gradle/caches/modules-2/files-2.1
             ~/.gradle/caches/modules-2/metadata-*
             ~/.m2/repository/org/robolectric/android-all-instrumented
-          key: shomer-deps-v1-${{ runner.os }}-${{ runner.arch }}-jdk21-gradle9.7.1-plus8.7-agp9.4.1-plus8.5.2-phone-e2e-phone-${{ hashFiles('**/*.gradle.kts', '**/*.gradle', '**/gradle.properties', '**/*.versions.toml', '**/gradle.lockfile', 'gradle/**', '.github/upstream-commit', 'patches/**', '.github/workflows/phone-e2e.yml') }}
+          key: shomer-deps-v1-${{ runner.os }}-${{ runner.arch }}-jdk21-gradle9.7.1-plus8.7-agp9.4.1-plus8.5.2-phone-e2e-phone-${{ hashFiles('**/*.gradle.kts', '**/*.gradle', '**/gradle.properties', '**/*.versions.toml', '**/gradle.lockfile', 'gradle/**', '.github/upstream-commit', 'patches/**') }}
           restore-keys: |
             shomer-deps-v1-${{ runner.os }}-${{ runner.arch }}-jdk21-gradle9.7.1-plus8.7-agp9.4.1-plus8.5.2-phone-e2e-phone-
       - name: Build the Store and the test apps
@@ -83,11 +91,8 @@ jobs:
 
       - name: Build the Launcher, Settings, Car and Contacts
         run: |
-          mkdir -p phone-apks others smoke-out
+          mkdir -p phone-apks smoke-out
           retry="$PWD/.github/scripts/gradle-retry.sh"
-          for r in shomer-launcher shomer-settings AARE; do
-            git clone -q --depth 1 -b "$OTHERS" "https://github.com/Shomer-TCL/$r" "others/$r"
-          done
           if ! printf '%s  %s\n' '544c35d6bd849ae8a5ed0bcea39ba677dc40f49df7d1835561582da2009b961d' "$RUNNER_TEMP/gradle-8.7-bin.zip" | sha256sum --check --status; then
             curl --fail --location --retry 3 --output "$RUNNER_TEMP/gradle-8.7-bin.zip" https://services.gradle.org/distributions/gradle-8.7-bin.zip
           fi
@@ -100,7 +105,6 @@ jobs:
           cp others/shomer-settings/app/build/outputs/apk/debug/*.apk phone-apks/settings.apk
           cp others/AARE/app/build/outputs/apk/debug/*.apk phone-apks/aare.apk
           cp others/AARE/app/build/outputs/apk/androidTest/debug/*.apk phone-apks/aare-test.apk
-          git clone -q --depth 1 -b "$OTHERS" https://github.com/Shomer-TCL/DumberKit-Contacts others/contacts
           (cd others/contacts && bash "$retry" --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g :app:assembleFossRelease)
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android \
             --out phone-apks/contacts.apk others/contacts/app/build/outputs/apk/foss/release/*.apk
@@ -143,14 +147,74 @@ jobs:
             ~/.gradle/caches/modules-2/metadata-*
             ~/.m2/repository/org/robolectric/android-all-instrumented
           key: ${{ steps.shomer_dependencies.outputs.cache-primary-key }}
+      - name: Package the exact APKs and fixtures (never signing keys)
+        shell: bash
+        run: |
+          mkdir native-inputs
+          cp --parents app/build/outputs/apk/debug/*.apk testapps-out/*.apk testapps-out/agent.jar testapps-out/releases.json native-inputs/
+          cp --parents phone-apks/*.apk native-inputs/
+          if [ -d pair-apks ]; then cp --parents pair-apks/launcher-0.1.6.apk pair-apks/store/store-0.1.4.apk native-inputs/; fi
+          for r in . others/shomer-launcher others/shomer-settings others/AARE others/contacts others/store-0.1.4 others/launcher-0.1.6; do
+            if [ -d "$r" ]; then printf '%s\t%s\n' "$r" "$(git -C "$r" rev-parse HEAD)"; fi
+          done > native-inputs/sources.tsv
+          printf '%s\n' "$GITHUB_SHA" > native-inputs/candidate.sha
+          printf '%s\n' "$GITHUB_RUN_ID" > native-inputs/run.id
+          (cd native-inputs && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+      - name: Upload exact build inputs for the native jobs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-inputs-${{ github.run_id }}
+          path: native-inputs/
+          retention-days: 5
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  device:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(inputs.own_apps && '["own-apps"]' || '["phone","own-apps","old-home","old-store"]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: |
+            21
+            17
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: 'platform-tools'
+      - name: Download exact build inputs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: native-inputs-${{ github.run_id }}
+          path: native-inputs/
+      - name: Check candidate and all fixture hashes
+        shell: bash
+        run: |
+          test "$(cat native-inputs/candidate.sha)" = "$GITHUB_SHA"
+          test "$(cat native-inputs/run.id)" = "$GITHUB_RUN_ID"
+          (cd native-inputs && sha256sum --check --strict SHA256SUMS)
+          cp -a native-inputs/app/. app/
+          cp -a native-inputs/testapps-out .
+          cp -a native-inputs/phone-apks .
+          if [ -d native-inputs/pair-apks ]; then cp -a native-inputs/pair-apks .; fi
+          cat native-inputs/sources.tsv
       - name: Allow KVM and free disk for the emulator
-        id: ready
         run: |
           sudo chown root:"$(id -gn)" /dev/kvm
           sudo chmod 0660 /dev/kvm
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost "$AGENT_TOOLSDIRECTORY/CodeQL" others; df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost "$AGENT_TOOLSDIRECTORY/CodeQL"; df -h /
+          mkdir -p smoke-out
       - name: Parental controls with the real Store, Launcher, Car and Settings
-        if: ${{ !inputs.own_apps }}
+        if: matrix.group == 'phone'
         timeout-minutes: 70
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
@@ -161,7 +225,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -logcat *:V -logcat-output ${{ github.workspace }}/smoke-out/guest-logcat.txt
           script: python3 scripts/phone-e2e.py
       - name: Messages, Camera and Car blocked, with the released apps
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        if: matrix.group == 'own-apps'
         timeout-minutes: 60
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
@@ -172,8 +236,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -wipe-data -logcat *:V -logcat-output ${{ github.workspace }}/smoke-out/guest-logcat-own-apps.txt
           script: python3 scripts/ownapps-e2e.py phone
       - name: Home 0.1.6 as published with this Store
-        # Its own result, whatever the one before it said.
-        if: ${{ !cancelled() && !inputs.own_apps && steps.ready.outcome == 'success' }}
+        if: matrix.group == 'old-home'
         timeout-minutes: 45
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
@@ -184,8 +247,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -wipe-data -logcat *:V -logcat-output ${{ github.workspace }}/smoke-out/guest-logcat-old-home.txt
           script: python3 scripts/pairs-e2e.py old-home
       - name: The new Home with Store 0.1.4 as published
-        # Its own result, whatever the one before it said.
-        if: ${{ !cancelled() && !inputs.own_apps && steps.ready.outcome == 'success' }}
+        if: matrix.group == 'old-store'
         timeout-minutes: 45
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
@@ -199,7 +261,19 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: phone-screenshots
+          name: phone-screenshots-${{ matrix.group }}-${{ github.run_attempt }}
           path: smoke-out/
           retention-days: 5
           if-no-files-found: ignore
+
+  phone:
+    needs: [build, device]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require successful build and every selected scenario
+        env:
+          BUILD: ${{ needs.build.result }}
+          DEVICE: ${{ needs.device.result }}
+        run: test "$BUILD" = success && test "$DEVICE" = success

@@ -72,13 +72,20 @@ def ours_blocked(why):
     need(p.hidden(own.CAMERA) and not p.in_launcher(own.CAMERA), f"{why}: Camera is hidden")
 
 
-def look_for_updates():
-    """The list on the screen is the one from when it was opened; this asks for it again, as the user does.
-    On its own tab, because the Store is below the screen among the installed apps."""
+def look_for_updates(controls_on):
+    """Refresh the visible list using the real menu; the update-only tab is hidden while controls are on."""
+    (p.while_on if controls_on else p.while_off)("checking for the Store's own update")
     p.store()
     p.menu("Check for updates")
     time.sleep(6)
-    p.tab("Updates")
+    if controls_on:
+        p.tab("Installed")
+        need(p.visible_tabs() == [("Installed", True)], "on: only Installed is visible and selected")
+        p.key("DPAD_RIGHT")
+        need(p.visible_tabs() == [("Installed", True)], "on: Right cannot select the hidden Updates tab")
+    else:
+        p.tab("Updates")
+        need(("Updates", True) in p.visible_tabs(), "off: Updates is visible and selected")
 
 
 def on_guard(when):
@@ -142,7 +149,7 @@ def main():
 
     with part("an ordinary update of the Store stays off with the controls on"):
         p.publish(STORE, "Store", NEXT)
-        look_for_updates()
+        look_for_updates(controls_on=True)
         p.update_off("Store")
         shell("logcat -b main -c")
         job()
@@ -225,7 +232,7 @@ def main():
         p.publish(STORE, "Store", LATER)
         p.open_controls(p.FIRST)
         p.switch(False)
-        look_for_updates()
+        look_for_updates(controls_on=False)
         shell("logcat -b main -c")
         p.update_works("Store", STORE, LATER)
         until("it says so", lambda: said(rf"own update to {re.escape(LATER)}: DONE"), 60)
