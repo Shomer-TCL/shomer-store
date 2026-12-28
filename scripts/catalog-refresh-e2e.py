@@ -30,7 +30,8 @@ PATH = "/repos/Shomer-TCL/releases/releases"
 class Fixture:
     def __init__(self):
         self.lock = threading.Lock()
-        self.requests = []
+        self.fresh_requests = []
+        self.background_requests = []
         self.unexpected = []
         self.body = "First description."
         self.gate = threading.Event()
@@ -48,10 +49,20 @@ class Fixture:
                         fixture.unexpected.append(self.path)
                     self.send_error(404)
                     return
+                # Foreground Catalog uses Releases.fetch(fresh = true). The existing independent
+                # required-update check uses the same URL and UA but a normal GET, without no-cache.
+                # Only the actual cache-bypassing requests may satisfy or block a foreground phase.
+                cache_directives = {part.strip().casefold() for part in self.headers.get("Cache-Control", "").split(",")}
+                fresh = "no-cache" in cache_directives
                 with fixture.lock:
-                    fixture.requests.append(dict(self.headers))
-                    description, fail, gate = fixture.body, fixture.fail, fixture.gate
-                if not gate.wait(45):
+                    description = fixture.body
+                    if fresh:
+                        fixture.fresh_requests.append(dict(self.headers))
+                        fail, gate = fixture.fail, fixture.gate
+                    else:
+                        fixture.background_requests.append(dict(self.headers))
+                        fail, gate = False, None
+                if gate is not None and not gate.wait(45):
                     self.send_error(503)
                     return
                 if fail:
@@ -93,15 +104,20 @@ class Fixture:
             if not blocked:
                 self.gate.set()
 
-    def count(self):
+    def fresh_count(self):
         with self.lock:
-            return len(self.requests)
+            return len(self.fresh_requests)
 
-    def assert_no_cache(self, since):
+    def assert_fresh_request(self, since):
         with self.lock:
-            headers = [{k.lower(): v for k, v in row.items()} for row in self.requests[since:]]
-        if not headers or any("no-cache" not in row.get("cache-control", "").lower() for row in headers):
-            raise RuntimeError(f"Catalog request did not explicitly bypass HTTP cache: {headers}")
+            headers = [{k.lower(): v for k, v in row.items()} for row in self.fresh_requests[since:]]
+        if len(headers) != 1 or any(
+            "no-cache" not in {part.strip().casefold() for part in row.get("cache-control", "").split(",")}
+            or row.get("user-agent") != "ShomerStore"
+            or row.get("accept") != "application/vnd.github+json"
+            for row in headers
+        ):
+            raise RuntimeError(f"Expected one cache-bypassing Store catalog request: {headers}")
 
 
 def exact_status(prefix):
@@ -197,48 +213,50 @@ def main():
         base.adb("shell", "wm", "size", "240x320")
         base.adb("shell", "wm", "density", "160")
         base.launch(base.ACTIVITY)
-        base.until("cold open fetches the catalog", lambda: fixture.count() >= 1)
+        base.until("cold open fetches the catalog", lambda: fixture.fresh_count() >= 1)
         base.until("first fetch completed", lambda: exact_status("App list updated"))
+        fixture.assert_fresh_request(0)
         show_about("First description.")
 
-        before = fixture.count()
+        before = fixture.fresh_count()
         base.key("HOME")
         base.launch(base.ACTIVITY)
         # A quick resume while fresh does not force another catalog network request.
         time.sleep(3)
-        if fixture.count() != before:
+        if fixture.fresh_count() != before:
             raise RuntimeError("Fresh foreground resume fetched again")
 
         fixture.set(description="Corrected description at the same version.", blocked=True)
         menu_refresh()
-        base.until("manual fetch despite fresh catalog", lambda: fixture.count() > before)
+        base.until("manual fetch despite fresh catalog", lambda: fixture.fresh_count() > before)
         base.until("visible refresh-in-progress state", lambda: exact_status("Checking"))
         fixture.gate.set()
         base.until("visible successful refresh", lambda: exact_status("App list updated"))
-        fixture.assert_no_cache(before)
+        fixture.assert_fresh_request(before)
         show_about("Corrected description at the same version.")
 
-        before = fixture.count()
+        before = fixture.fresh_count()
         fixture.set(description="Never published", fail=True, blocked=True)
         menu_refresh()
-        base.until("manual retry reached fixture", lambda: fixture.count() > before)
+        base.until("manual retry reached fixture", lambda: fixture.fresh_count() > before)
         base.until("visible checking before failure", lambda: exact_status("Checking"))
         fixture.gate.set()
         base.until("visible failed refresh while retaining saved list", lambda: exact_status("Check failed. Saved list kept."))
+        fixture.assert_fresh_request(before)
         show_about("Corrected description at the same version.")
 
         # Simulate a 25-hour-old timestamp on disk (no clock changes or waiting a day), then prove
         # a normal cold open, without using the menu, fetches a same-version correction again.
-        before = fixture.count()
+        before = fixture.fresh_count()
         base.adb("shell", "am", "force-stop", base.PACKAGE)
         age_synthetic_cache()
         fixture.set(description="Daily refresh at the same version.", blocked=True)
         base.launch(base.ACTIVITY)
-        base.until("stale saved catalog auto-fetches on open", lambda: fixture.count() > before)
+        base.until("stale saved catalog auto-fetches on open", lambda: fixture.fresh_count() > before)
         base.until("automatic check visibly in progress", lambda: exact_status("Checking"))
         fixture.gate.set()
         base.until("automatic stale-catalog refresh completed", lambda: exact_status("App list updated"))
-        fixture.assert_no_cache(before)
+        fixture.assert_fresh_request(before)
         show_about("Daily refresh at the same version.")
 
         # A process restart during real offline mode must still expose the last successful public catalog.
@@ -257,6 +275,8 @@ def main():
         if base.packages() != {base.PACKAGE}:
             raise RuntimeError("Store installed or removed an unexpected application")
         base.check_crash(base.PACKAGE)
+        print(f"Observed {fixture.fresh_count()} cache-bypassing catalog requests; "
+              f"{len(fixture.background_requests)} independent normal GETs.")
         print("PASS: cold catalog, fresh resume, same-version manual correction, checking/success/failure, daily age refresh, offline persistence; no install actions.")
     finally:
         fixture.close()

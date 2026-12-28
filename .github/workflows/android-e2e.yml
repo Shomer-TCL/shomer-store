@@ -15,6 +15,11 @@ on:
         description: Only Messages, Camera and Car (not full QA)
         type: boolean
         default: false
+      reuse_failed_catalog_run:
+        description: Reuse exact failed full Store run 52341539968 and retest only failed groups (test-only repair)
+        type: string
+        required: false
+        default: ''
   push:
     branches: [main, 'store-*', full-parental]
     paths:
@@ -29,41 +34,100 @@ permissions:
 
 jobs:
   build:
-    name: Shared Store APK, unit tests and fixtures
+    name: ${{ inputs.reuse_failed_catalog_run && 'Verify original Store APKs and failed groups' || 'Shared Store APK, unit tests and fixtures' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    outputs:
+      artifact_run: ${{ steps.reuse.outputs.artifact_run || steps.package.outputs.artifact_run }}
+      artifact_commit: ${{ steps.reuse.outputs.artifact_commit || steps.package.outputs.artifact_commit }}
+      retry_groups: ${{ steps.reuse.outputs.retry_groups }}
     steps:
       - name: Validate requested QA mode
         env:
           SHORT: ${{ inputs.short }}
           SELF_UPDATE: ${{ inputs.self_update }}
           OWN_APPS: ${{ inputs.own_apps }}
+          REUSE: ${{ inputs.reuse_failed_catalog_run }}
         run: |
           count=0
           for selected in "$SHORT" "$SELF_UPDATE" "$OWN_APPS"; do
             if [[ "$selected" == true ]]; then count=$((count+1)); fi
           done
-          if (( count > 1 )); then
+          if [[ -n "$REUSE" && "$REUSE" != 52341539968 ]]; then
+            echo 'Only the exact original Store run is allowed for this repair.' >&2
+            exit 1
+          fi
+          if (( count > 1 )) || { [[ -n "$REUSE" ]] && (( count != 0 )); }; then
             echo 'Select at most one shortened QA mode.' >&2
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Verify the original failed full run and its exact shared artifacts
+        id: reuse
+        if: ${{ inputs.reuse_failed_catalog_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIOR: ${{ inputs.reuse_failed_catalog_run }}
+        run: |
+          set -euo pipefail
+          [[ "$PRIOR" == 52341539968 ]]
+          base=85f337011d7c44a98d182d4c3dad7c211e3027cd
+          artifact=18069591644
+          digest=sha256:71240f9c3c2bde163466c289e9953d2f6bc693225c11abd1323ee8d0b0d81ea9
+          prior=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PRIOR")
+          jq -e --arg base "$base" '.head_sha == $base and .run_attempt == 1 and .status == "completed" and .conclusion == "failure" and .event == "workflow_dispatch" and .path == ".github/workflows/android-e2e.yml"' <<< "$prior" >/dev/null
+          git merge-base --is-ancestor "$base" "$GITHUB_SHA"
+          git diff --name-only "$base" "$GITHUB_SHA" > "$RUNNER_TEMP/store-reuse-changes.txt"
+          while IFS= read -r file; do
+            case "$file" in
+              .github/workflows/android-e2e.yml|scripts/catalog-refresh-e2e.py) ;;
+              *) echo "Cannot reuse APK or unchanged device results: changed $file" >&2; exit 1 ;;
+            esac
+          done < "$RUNNER_TEMP/store-reuse-changes.txt"
+          grep -Fx 'scripts/catalog-refresh-e2e.py' "$RUNNER_TEMP/store-reuse-changes.txt"
+          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PRIOR/jobs?filter=latest&per_page=100")
+          jq -e '[.jobs[] | select(.name=="Shared Store APK, unit tests and fixtures") | [.id,.status,.conclusion]] == [[161885885299,"completed","success"]]' <<< "$jobs" >/dev/null
+          jq -e '[.jobs[] | select(.name=="All mandatory Store Android 11 groups passed") | [.status,.conclusion]] == [["completed","failure"]]' <<< "$jobs" >/dev/null
+          expected='["catalog","offline-upgrade","parental-owner","own-apps","self-update"]'
+          jq -e --argjson expected "$expected" '[.jobs[] | select(.name|startswith("Android 11 / ")) | .name|sub("^Android 11 / ";"")] | sort == ($expected|sort)' <<< "$jobs" >/dev/null
+          jq -e '[.jobs[]|select(.name|startswith("Android 11 / "))]|all(.status=="completed" and (.conclusion=="success" or .conclusion=="failure"))' <<< "$jobs" >/dev/null
+          groups=$(jq -c '[.jobs[] | select((.name|startswith("Android 11 / ")) and .conclusion=="failure") | .name|sub("^Android 11 / ";"")]' <<< "$jobs")
+          jq -e 'index("catalog") != null' <<< "$groups" >/dev/null
+          original=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact")
+          jq -e --arg base "$base" --arg digest "$digest" --argjson prior "$PRIOR" '.name=="store-e2e-inputs" and .expired==false and .digest==$digest and .workflow_run.id==$prior and .workflow_run.head_sha==$base' <<< "$original" >/dev/null
+          listed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PRIOR/artifacts?name=store-e2e-inputs")
+          jq -e --argjson artifact "$artifact" '[.artifacts[].id] == [$artifact]' <<< "$listed" >/dev/null
+          mkdir -p "$RUNNER_TEMP/store-e2e-inputs"
+          gh run download "$PRIOR" --repo "$GITHUB_REPOSITORY" --name store-e2e-inputs --dir "$RUNNER_TEMP/store-e2e-inputs"
+          test "$(cat "$RUNNER_TEMP/store-e2e-inputs/commit.txt")" = "$base"
+          tar -xf "$RUNNER_TEMP/store-e2e-inputs/inputs.tar"
+          sha256sum -c "$RUNNER_TEMP/store-e2e-inputs/inputs.sha256"
+          echo "artifact_run=$PRIOR" >> "$GITHUB_OUTPUT"
+          echo "artifact_commit=$base" >> "$GITHUB_OUTPUT"
+          echo "retry_groups=$groups" >> "$GITHUB_OUTPUT"
+          echo "Verified original build $base; only failed groups will run: $groups"
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: ${{ !inputs.reuse_failed_catalog_run }}
         with:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        if: ${{ !inputs.reuse_failed_catalog_run }}
         with:
           packages: 'platform-tools platforms;android-36'
       - uses: gradle/actions/wrapper-validation@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        if: ${{ !inputs.reuse_failed_catalog_run }}
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        if: ${{ !inputs.reuse_failed_catalog_run }}
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' || github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
           gradle-home-cache-includes: |
             caches/modules-2
       - name: Generate the runner-only debug key
+        if: ${{ !inputs.reuse_failed_catalog_run }}
         run: |
           mkdir -p "$HOME/.android"
           test ! -e "$HOME/.android/debug.keystore"
@@ -71,9 +135,11 @@ jobs:
             -storepass android -keypass android -alias androiddebugkey \
             -keyalg RSA -keysize 2048 -validity 7 -dname 'CN=Ephemeral Android CI'
       - name: Build a debug APK and run host checks
+        if: ${{ !inputs.reuse_failed_catalog_run }}
         id: build
         run: bash .github/scripts/gradle-retry.sh --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest -PSTORE_API_BASE=http://10.0.2.2:8099
       - name: Build the small test apps and fetch today's release list
+        if: ${{ !inputs.reuse_failed_catalog_run }}
         env:
           TOKEN: ${{ github.token }}
         run: |
@@ -83,7 +149,7 @@ jobs:
           curl -fsS -H "Authorization: Bearer $TOKEN" \
             'https://api.github.com/repos/Shomer-TCL/releases/releases?per_page=100' > testapps-out/releases.json
       - name: Build Store 0.1.4 as published, for the update check
-        if: ${{ !inputs.short && !inputs.own_apps }}
+        if: ${{ !inputs.reuse_failed_catalog_run && !inputs.short && !inputs.own_apps }}
         run: |
           git fetch --depth 1 origin bad15c11f92ac140b7fcbb4e490c2e9319ff362e
           git worktree add "$RUNNER_TEMP/store-0.1.4" FETCH_HEAD
@@ -93,7 +159,7 @@ jobs:
           cp "$RUNNER_TEMP"/store-0.1.4/app/build/outputs/apk/debug/*.apk store-0.1.4/store.apk
           cp "$RUNNER_TEMP"/store-0.1.4/app/build/outputs/apk/androidTest/debug/*.apk store-0.1.4/test.apk
       - name: Build two newer Stores and one with another key, for the self-update check
-        if: ${{ !inputs.short && !inputs.own_apps }}
+        if: ${{ !inputs.reuse_failed_catalog_run && !inputs.short && !inputs.own_apps }}
         run: |
           out=app/build/outputs/apk/debug
           mv "$out" this-store
@@ -109,6 +175,8 @@ jobs:
             --ks "$RUNNER_TEMP/other.jks" --ks-pass pass:android \
             --out testapps-out/com.shomer.store-9.0.1-otherkey.apk testapps-out/com.shomer.store-9.0.1.apk
       - name: Package the exact shared APKs and test fixtures
+        id: package
+        if: ${{ !inputs.reuse_failed_catalog_run }}
         env:
           SHORT: ${{ inputs.short }}
           OWN_APPS: ${{ inputs.own_apps }}
@@ -135,7 +203,10 @@ jobs:
           printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/store-e2e-inputs/commit.txt"
           sha256sum -- "${files[@]}" > "$RUNNER_TEMP/store-e2e-inputs/inputs.sha256"
           tar -cf "$RUNNER_TEMP/store-e2e-inputs/inputs.tar" -- "${files[@]}"
+          echo "artifact_run=$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "artifact_commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
       - name: Share the exact build and fixtures (not signing keys)
+        if: ${{ !inputs.reuse_failed_catalog_run }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: store-e2e-inputs
@@ -145,7 +216,7 @@ jobs:
           overwrite: true
           retention-days: 7
       - name: Keep host unit-test evidence
-        if: always()
+        if: ${{ always() && !inputs.reuse_failed_catalog_run }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: store-unit-tests-attempt-${{ github.run_attempt }}
@@ -164,7 +235,7 @@ jobs:
       fail-fast: false
       max-parallel: 5
       matrix:
-        group: ${{ fromJSON(inputs.short && '["short"]' || inputs.self_update && '["self-update"]' || inputs.own_apps && '["own-apps"]' || '["catalog","offline-upgrade","parental-owner","own-apps","self-update"]') }}
+        group: ${{ fromJSON(needs.build.outputs.retry_groups || inputs.short && '["short"]' || inputs.self_update && '["self-update"]' || inputs.own_apps && '["own-apps"]' || '["catalog","offline-upgrade","parental-owner","own-apps","self-update"]') }}
     env:
       ANDROID_SERIAL: emulator-5554
       STORE_QA_GROUP: ${{ matrix.group }}
@@ -179,14 +250,24 @@ jobs:
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
           packages: 'platform-tools'
-      - name: Download and verify this exact run's build and fixtures
+      - name: Download and verify the exact selected build and fixtures
         env:
           GH_TOKEN: ${{ github.token }}
+          ARTIFACT_RUN: ${{ needs.build.outputs.artifact_run }}
+          ARTIFACT_COMMIT: ${{ needs.build.outputs.artifact_commit }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/store-e2e-inputs"
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name store-e2e-inputs --dir "$RUNNER_TEMP/store-e2e-inputs"
-          test "$(cat "$RUNNER_TEMP/store-e2e-inputs/commit.txt")" = "$GITHUB_SHA"
+          [[ "$ARTIFACT_RUN" =~ ^[0-9]+$ && "$ARTIFACT_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          if [[ "$ARTIFACT_RUN" != "$GITHUB_RUN_ID" ]]; then
+            [[ "$ARTIFACT_RUN" == 52341539968 && "$ARTIFACT_COMMIT" == 85f337011d7c44a98d182d4c3dad7c211e3027cd ]]
+            listed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARTIFACT_RUN/artifacts?name=store-e2e-inputs")
+            jq -e '[.artifacts[] | [.id,.expired,.digest]] == [[18069591644,false,"sha256:71240f9c3c2bde163466c289e9953d2f6bc693225c11abd1323ee8d0b0d81ea9"]]' <<< "$listed" >/dev/null
+          else
+            [[ "$ARTIFACT_COMMIT" == "$GITHUB_SHA" ]]
+          fi
+          gh run download "$ARTIFACT_RUN" --repo "$GITHUB_REPOSITORY" --name store-e2e-inputs --dir "$RUNNER_TEMP/store-e2e-inputs"
+          test "$(cat "$RUNNER_TEMP/store-e2e-inputs/commit.txt")" = "$ARTIFACT_COMMIT"
           tar -xf "$RUNNER_TEMP/store-e2e-inputs/inputs.tar"
           sha256sum -c "$RUNNER_TEMP/store-e2e-inputs/inputs.sha256"
       - name: Allow runner group to use KVM
@@ -219,9 +300,21 @@ jobs:
     name: All mandatory Store Android 11 groups passed
     runs-on: ubuntu-24.04
     needs: [build, android-11]
-    if: ${{ always() && !inputs.short && !inputs.self_update && !inputs.own_apps }}
+    if: ${{ always() && !inputs.reuse_failed_catalog_run && !inputs.short && !inputs.self_update && !inputs.own_apps }}
     steps:
       - name: Require shared build and every full QA group
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
+          GROUP_RESULT: ${{ needs.android-11.result }}
+        run: test "$BUILD_RESULT" = success && test "$GROUP_RESULT" = success
+
+  retested-qa:
+    name: Verified original Store build and failed Android 11 groups passed
+    runs-on: ubuntu-24.04
+    needs: [build, android-11]
+    if: ${{ always() && inputs.reuse_failed_catalog_run }}
+    steps:
+      - name: Require verified original APKs and every selected failed group
         env:
           BUILD_RESULT: ${{ needs.build.result }}
           GROUP_RESULT: ${{ needs.android-11.result }}
