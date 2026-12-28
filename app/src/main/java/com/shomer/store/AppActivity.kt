@@ -99,6 +99,7 @@ class AppActivity : ListScreen() {
     private fun load() {
         val generation = ++loadGeneration
         Bg.run(this, {
+            Catalog.initialize(applicationContext)
             if (Parental.isBlocked(this, pkg)) null else Catalog.entry(this, pkg)?.let { it to info(it) }
         }) { res ->
             if (generation != loadGeneration) return@run

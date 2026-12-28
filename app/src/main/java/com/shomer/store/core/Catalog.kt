@@ -29,22 +29,56 @@ class Entry(
 }
 
 object Catalog {
-    @Volatile var releases: List<AppReleases> = emptyList()
+    private data class Snapshot(val releases: List<AppReleases> = emptyList(), val at: Long = 0)
+    @Volatile private var snapshot = Snapshot()
+    val releases: List<AppReleases> get() = snapshot.releases
+    val fetchedAt: Long get() = snapshot.at
     @Volatile var releasesError: String? = null
-    @Volatile var fetchedAt: Long = 0
+        private set
+    @Volatile private var lastAttempt: Long = 0
+    @Volatile private var initialized = false
+
+    enum class Refresh { SKIPPED, UPDATED, FAILED }
 
     /** An installed app's label and icon, kept until the app is updated or the language changes. */
     private class Look(val updated: Long, val locales: String, val label: String, val icon: Bitmap)
     private val looks = ConcurrentHashMap<String, Look>()
 
-    /** Network: refresh the release list (call off the main thread). */
-    fun refresh() {
-        try {
-            releases = Releases.fetch()
+    /** Read the disposable offline catalog once per process, off the UI thread. */
+    fun initialize(context: Context) {
+        if (initialized) return
+        synchronized(this) {
+            if (initialized) return
+            CatalogDiskCache.read(context)?.let { snapshot = Snapshot(it.releases, it.at) }
+            initialized = true
+        }
+    }
+
+    fun shouldRefresh(now: Long = System.currentTimeMillis()): Boolean =
+        !initialized || CatalogFreshness.shouldRefresh(now, fetchedAt, lastAttempt)
+
+    /**
+     * Fetch a whole catalog before replacing anything. Automatic callers may skip a fresh
+     * snapshot; manual callers always fetch even if an automatic request just finished.
+     */
+    @Synchronized fun refresh(context: Context, force: Boolean): Refresh {
+        initialize(context)
+        if (!force && !shouldRefresh()) return Refresh.SKIPPED
+        lastAttempt = System.currentTimeMillis()
+        return try {
+            val all = Releases.fetch(fresh = true)
+            val at = System.currentTimeMillis()
+            snapshot = Snapshot(all, at)
             releasesError = null
-            fetchedAt = System.currentTimeMillis()
+            // Cache I/O is best-effort; successful network data remains live if disk is full.
+            runCatching { CatalogDiskCache.write(context, CatalogDiskCache.Saved(all, at)) }
+            Refresh.UPDATED
         } catch (e: Exception) {
             releasesError = e.message ?: e.javaClass.simpleName
+            Refresh.FAILED
+        } finally {
+            // Throttle repeated automatic failures from completion, never manual attempts.
+            lastAttempt = System.currentTimeMillis()
         }
     }
 

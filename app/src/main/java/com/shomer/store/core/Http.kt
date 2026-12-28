@@ -9,7 +9,7 @@ import java.security.MessageDigest
 object Http {
     private const val UA = "ShomerStore"
 
-    fun open(url: String, accept: String? = null): HttpURLConnection {
+    fun open(url: String, accept: String? = null, fresh: Boolean = false): HttpURLConnection {
         var current = url
         repeat(6) {
             val c = URL(current).openConnection() as HttpURLConnection
@@ -17,6 +17,10 @@ object Http {
             c.readTimeout = 60_000
             c.instanceFollowRedirects = false
             c.setRequestProperty("User-Agent", UA)
+            if (fresh) {
+                c.useCaches = false
+                c.setRequestProperty("Cache-Control", "no-cache")
+            }
             if (accept != null) c.setRequestProperty("Accept", accept)
             var handedOff = false
             try {
@@ -36,11 +40,11 @@ object Http {
         throw IOException("Too many redirects")
     }
 
-    fun text(url: String, accept: String? = null): String =
-        open(url, accept).let { c -> try { c.inputStream.bufferedReader().readText() } finally { c.disconnect() } }
+    fun text(url: String, accept: String? = null, fresh: Boolean = false): String =
+        open(url, accept, fresh).let { c -> try { c.inputStream.bufferedReader().readText() } finally { c.disconnect() } }
 
-    fun bytes(url: String): ByteArray =
-        open(url).let { c -> try { c.inputStream.readBytes() } finally { c.disconnect() } }
+    fun bytes(url: String, fresh: Boolean = false): ByteArray =
+        open(url, fresh = fresh).let { c -> try { c.inputStream.readBytes() } finally { c.disconnect() } }
 
     /** Downloads to [dest]; returns the SHA-256 (hex) of what was written. */
     fun download(url: String, dest: File, onProgress: ((Long) -> Unit)? = null): String {

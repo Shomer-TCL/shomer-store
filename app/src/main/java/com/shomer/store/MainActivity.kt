@@ -45,7 +45,10 @@ class MainActivity : ListScreen() {
     private var pendingFocusPackage: String? = null
     private var loading = false
     private var checking = false
-    private var pendingReload: Boolean? = null
+    private enum class Reload { LOCAL, DAILY, MANUAL }
+    private var pendingReload: Reload? = null
+    private var refreshResult: Catalog.Refresh? = null
+    private data class Loaded(val entries: List<Entry>, val refresh: Catalog.Refresh)
     private var catalogBuildFailed = false
     private data class InstallProgress(val value: Int, val line: String?)
     private val progressByPackage = mutableMapOf<String, InstallProgress>()
@@ -63,13 +66,13 @@ class MainActivity : ListScreen() {
             untouched = false
             pendingFocusPackage = it.getString(STATE_FOCUSED_PACKAGE)
         }
-        actions = AppActions(this, onProgress = { pkg, p, line -> showProgress(pkg, p, line) }) { reload(network = false) }
+        actions = AppActions(this, onProgress = { pkg, p, line -> showProgress(pkg, p, line) }) { reload(Reload.LOCAL) }
         header.text = "Store"
         soft.set("Menu", "", "")
         drawHeader()
-        // What is on the phone shows at once; the published list follows from the network.
-        reload(network = false)
-        reload(network = true)
+        // Show installed apps and the last complete saved catalog before any daily refresh.
+        reload(Reload.LOCAL)
+        reload(Reload.DAILY)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -80,35 +83,56 @@ class MainActivity : ListScreen() {
 
     override fun onResume() {
         super.onResume()
-        if (entries != null) reload(network = false)
+        if (entries != null) {
+            reload(Reload.LOCAL)
+            if (Catalog.shouldRefresh()) reload(Reload.DAILY)
+        }
         showSystemNotice(this)
     }
 
-    private fun reload(network: Boolean) {
+    private fun reload(request: Reload) {
         if (loading) {
-            // A later filter/refresh request must run against the latest preferences.
-            pendingReload = network || pendingReload == true
+            // In particular, a manual check requested during an automatic fetch must run
+            // a second, real fetch after that one; a local rebuild never cancels it.
+            val pending = pendingReload
+            if (pending == null || request.ordinal > pending.ordinal) pendingReload = request
+            if (request == Reload.MANUAL) {
+                drawHeader()
+            }
             return
         }
         loading = true
-        checking = network
+        checking = request == Reload.MANUAL || (request == Reload.DAILY && Catalog.shouldRefresh())
+        if (checking) refreshResult = null
         drawHeader()
         val sys = showSystem
         Bg.run(this, {
-            if (network) Catalog.refresh()
+            Catalog.initialize(applicationContext)
+            val result = if (request == Reload.LOCAL) Catalog.Refresh.SKIPPED
+                else Catalog.refresh(applicationContext, force = request == Reload.MANUAL)
             // An app behind parental controls shows nowhere but there.
-            Catalog.build(this, sys).filter { !Parental.isBlocked(this, it.packageName) }
+            Loaded(Catalog.build(this, sys).filter { !Parental.isBlocked(this, it.packageName) }, result)
         }) { res ->
             loading = false
             checking = false
             catalogBuildFailed = res.isFailure
-            res.getOrNull()?.let { entries = it }
+            res.getOrNull()?.let {
+                entries = it.entries
+                if (it.refresh != Catalog.Refresh.SKIPPED) refreshResult = it.refresh
+            }
+            if (request != Reload.LOCAL && res.isFailure) refreshResult = Catalog.Refresh.FAILED
+            if (request == Reload.MANUAL) {
+                toastShort(when (refreshResult) {
+                    Catalog.Refresh.UPDATED -> "App list updated."
+                    else -> "Could not check for updates."
+                })
+            }
             val followUp = pendingReload
             pendingReload = null
             if (untouched && tab == INSTALLED && entries.orEmpty().any { it.hasUpdate }) tab = UPDATES
             drawHeader()
             drawList()
-            if (followUp != null) reload(network = followUp)
+            if (followUp != null) reload(followUp)
         }
     }
 
@@ -135,15 +159,28 @@ class MainActivity : ListScreen() {
             val n = if (entries == null) 0 else inTab(i).size
             if (n == 0) name else "$name $n"
         }, tab)
-        val failed = Catalog.releasesError != null
-        setStatus(when {
-            checking && Catalog.fetchedAt == 0L -> "Checking for updates and new apps…"
-            failed && !online() -> "Offline. Updates and new apps may be missing."
-            failed -> "Could not check for updates and new apps."
+        val failed = Catalog.releasesError != null || refreshResult == Catalog.Refresh.FAILED
+        val policyStatus = when {
             Parental.isOn(this) -> "Parental controls are on: installs and updates are off."
             !Policy(this).isDeviceOwner -> "The Store has limited rights on this phone."
             else -> null
-        })
+        }
+        val refreshStatus = when {
+            checking || pendingReload == Reload.MANUAL -> "Checking for updates…"
+            failed && Catalog.fetchedAt > 0L -> "Check failed. Saved list kept."
+            failed && !online() -> "Offline. App list unavailable."
+            failed -> "Could not check for updates."
+            refreshResult == Catalog.Refresh.UPDATED -> "App list updated."
+            else -> null
+        }
+        // The 240x320 screen has two status lines. Keep the policy visible alongside
+        // a short refresh result; the full explanation is shown when no refresh is active.
+        val shortPolicy = if (refreshStatus == null) policyStatus else when {
+            Parental.isOn(this) -> "Parental controls are on."
+            !Policy(this).isDeviceOwner -> "Limited Store rights."
+            else -> null
+        }
+        setStatus(listOfNotNull(refreshStatus, shortPolicy).joinToString("\n").ifEmpty { null })
     }
 
     private fun drawList(resetFocus: Boolean = false) {
@@ -162,7 +199,7 @@ class MainActivity : ListScreen() {
     }
 
     private fun notice(title: String, text: String?, retry: Boolean = false) =
-        Row(title, text, kind = Row.Kind.NOTICE, onClick = if (retry) ({ reload(network = true) }) else null)
+        Row(title, text, kind = Row.Kind.NOTICE, onClick = if (retry) ({ reload(Reload.MANUAL) }) else null)
 
     private fun emptyRow(): Row = when {
         catalogBuildFailed -> notice("Could not list the apps", "Something went wrong on the phone.", retry = true)
@@ -171,7 +208,9 @@ class MainActivity : ListScreen() {
             notice("You're offline", "Connect to the internet to see updates and new apps.", retry = true)
         tab != INSTALLED && Catalog.fetchedAt == 0L ->
             notice("Can't reach the app list", "The internet works, but the list did not load. Try again in a little while.", retry = true)
+        tab == UPDATES && Catalog.releasesError != null -> notice("No known updates", "Saved list may be out of date.", retry = true)
         tab == UPDATES -> notice("Everything is up to date", null)
+        tab == NEW && Catalog.releasesError != null -> notice("No known new apps", "Saved list may be out of date.", retry = true)
         tab == NEW -> notice("Nothing new", "Every app we have is already on this phone.")
         else -> notice("No apps to show", null)
     }
@@ -226,14 +265,14 @@ class MainActivity : ListScreen() {
             drawList(resetFocus = true)
             actions.installAll(updates.sortedBy { Updater.turn(this, it.packageName) })
         })
-        rows += Row("Check for updates", onClick = { reload(network = true) })
+        rows += Row("Check for updates", onClick = { reload(Reload.MANUAL) })
         rows += Row("Parental controls", if (Parental.isOn(this)) "On" else null,
             onClick = { startActivity(Intent(this, ParentalActivity::class.java)) })
         rows += Row("Install from file", if (Parental.isOn(this)) "Off: parental controls are on" else null,
             onClick = { startActivity(Intent(this, FilePickerActivity::class.java)) })
         rows += Row(if (showSystem) "Hide system apps" else "Show system apps", onClick = {
             showSystem = !showSystem
-            reload(network = false)
+            reload(Reload.LOCAL)
         })
         rows += Row("Theme", Look.choice(this).label, onClick = ::chooseTheme)
         rows += Row("About", onClick = { about() })
@@ -256,7 +295,8 @@ class MainActivity : ListScreen() {
             Row("Store ${BuildConfig.VERSION_NAME}", "Build ${BuildConfig.VERSION_CODE}"),
             Row("Releases", BuildConfig.RELEASES_REPO + if (BuildConfig.INDEX_PUBKEY.isNotEmpty()) " (signed index)" else ""),
             Row("Device owner", if (Policy(this).isDeviceOwner) "Yes" else "No"),
-            Row("Last update check", if (last == 0L) "Not yet" else DateFormat.getDateTimeInstance().format(Date(last))),
+            Row("Last app list refresh", if (Catalog.fetchedAt == 0L) "Not yet" else DateFormat.getDateTimeInstance().format(Date(Catalog.fetchedAt))),
+            Row("Last required update check", if (last == 0L) "Not yet" else DateFormat.getDateTimeInstance().format(Date(last))),
             Row("Last required updates", prefs.getString("lastForced", "")?.ifEmpty { "None" }),
         )
         Catalog.releasesError?.let { lines += Row("Last problem", it) }

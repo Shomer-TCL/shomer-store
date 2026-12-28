@@ -19,8 +19,8 @@ object Releases {
 
     private val FORCE = Regex("(?i)\\[force]")
 
-    fun fetch(): List<AppReleases> {
-        val all = if (Config.useIndex) fromIndex() else fromGitHub()
+    fun fetch(fresh: Boolean = false): List<AppReleases> {
+        val all = if (Config.useIndex) fromIndex(fresh) else fromGitHub(fresh)
         return group(all)
     }
 
@@ -46,12 +46,12 @@ object Releases {
         return pkg to ver
     }
 
-    private fun fromGitHub(): List<Release> {
+    private fun fromGitHub(fresh: Boolean): List<Release> {
         val out = mutableListOf<Release>()
         var page = 1
         while (page <= 20) {
             val url = "${BuildConfig.API_BASE}/repos/${Config.releasesRepo}/releases?per_page=100&page=$page"
-            val arr = JSONArray(Http.text(url, "application/vnd.github+json"))
+            val arr = JSONArray(Http.text(url, "application/vnd.github+json", fresh = fresh))
             if (arr.length() == 0) break
             for (i in 0 until arr.length()) {
                 val r = arr.getJSONObject(i)
@@ -82,13 +82,15 @@ object Releases {
             if (arr.length() < 100) break
             page++
         }
+        if (page > 20) throw IOException("Release listing exceeded the page limit")
+        if (out.map { it.tag }.distinct().size != out.size) throw IOException("Release listing changed during refresh")
         return out
     }
 
-    private fun fromIndex(): List<Release> {
+    private fun fromIndex(fresh: Boolean): List<Release> {
         val base = "https://raw.githubusercontent.com/${Config.releasesRepo}/main"
-        val body = Http.bytes("$base/index.json")
-        val sig = Http.bytes("$base/index.json.sig")
+        val body = Http.bytes("$base/index.json", fresh = fresh)
+        val sig = Http.bytes("$base/index.json.sig", fresh = fresh)
         if (!verify(body, sig)) throw IOException("index.json signature does not match the built-in key")
         val root = JSONObject(String(body, Charsets.UTF_8))
         if (root.optInt("format") != 1) throw IOException("Unknown index format ${root.optInt("format")}")

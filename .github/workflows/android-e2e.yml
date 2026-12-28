@@ -4,32 +4,49 @@ on:
   workflow_dispatch:
     inputs:
       short:
-        description: Only the restart and the keyboard, not the long checks
+        description: Only the restart and the keyboard (not full QA)
         type: boolean
         default: false
       self_update:
-        description: Only the Store updating itself
+        description: Only the Store updating itself (not full QA)
         type: boolean
         default: false
       own_apps:
-        description: Only Messages, Camera and Car
+        description: Only Messages, Camera and Car (not full QA)
         type: boolean
         default: false
   push:
     branches: [main, 'store-*', full-parental]
     paths:
       - '.github/workflows/android-e2e.yml'
+      - '.github/scripts/store-e2e-group.sh'
       - 'app/**'
       - 'scripts/**'
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  android:
+  build:
+    name: Shared Store APK, unit tests and fixtures
     runs-on: ubuntu-24.04
-    timeout-minutes: 190
+    timeout-minutes: 90
     steps:
+      - name: Validate requested QA mode
+        env:
+          SHORT: ${{ inputs.short }}
+          SELF_UPDATE: ${{ inputs.self_update }}
+          OWN_APPS: ${{ inputs.own_apps }}
+        run: |
+          count=0
+          for selected in "$SHORT" "$SELF_UPDATE" "$OWN_APPS"; do
+            if [[ "$selected" == true ]]; then count=$((count+1)); fi
+          done
+          if (( count > 1 )); then
+            echo 'Select at most one shortened QA mode.' >&2
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -65,24 +82,6 @@ jobs:
           mkdir -p smoke-out
           curl -fsS -H "Authorization: Bearer $TOKEN" \
             'https://api.github.com/repos/Shomer-TCL/releases/releases?per_page=100' > testapps-out/releases.json
-      - name: Allow runner group to use KVM
-        run: |
-          sudo chown root:"$(id -gn)" /dev/kvm
-          sudo chmod 0660 /dev/kvm
-      - name: Free runner disk for the emulator
-        # The emulator needs about 7.4 GB for its default data partition; runners now
-        # have 4-7 GB free. Drop preinstalled toolchains this job never uses.
-        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost "$AGENT_TOOLSDIRECTORY/CodeQL"; df -h /
-      - name: The short run, only the restart and the keyboard
-        if: ${{ inputs.short }}
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
-        with:
-          api-level: 30
-          arch: x86_64
-          target: default
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -logcat *:V -logcat-output ${{ github.workspace }}/smoke-out/guest-logcat.txt
-          script: python3 scripts/parental-e2e.py link
       - name: Build Store 0.1.4 as published, for the update check
         if: ${{ !inputs.short && !inputs.own_apps }}
         run: |
@@ -109,54 +108,121 @@ jobs:
           "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" sign --v4-signing-enabled false \
             --ks "$RUNNER_TEMP/other.jks" --ks-pass pass:android \
             --out testapps-out/com.shomer.store-9.0.1-otherkey.apk testapps-out/com.shomer.store-9.0.1.apk
-      - name: Verify safe offline startup and owner status on Android 11
-        if: ${{ !inputs.short && !inputs.own_apps && !inputs.self_update }}
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+      - name: Package the exact shared APKs and test fixtures
+        env:
+          SHORT: ${{ inputs.short }}
+          OWN_APPS: ${{ inputs.own_apps }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          debug=(app/build/outputs/apk/debug/*.apk)
+          instrument=(app/build/outputs/apk/androidTest/debug/*.apk)
+          (( ${#debug[@]} == 1 && ${#instrument[@]} == 1 ))
+          test -f testapps-out/agent.jar
+          test -f testapps-out/releases.json
+          jq -e 'type == "array" and length > 0' testapps-out/releases.json >/dev/null
+          files=("${debug[0]}" "${instrument[0]}")
+          while IFS= read -r -d '' file; do files+=("$file"); done < <(find testapps-out -type f -print0 | sort -z)
+          if [[ "$SHORT" != true && "$OWN_APPS" != true ]]; then
+            test -f store-0.1.4/store.apk
+            test -f store-0.1.4/test.apk
+            test -f testapps-out/com.shomer.store-9.0.1.apk
+            test -f testapps-out/com.shomer.store-9.0.2.apk
+            test -f testapps-out/com.shomer.store-9.0.1-otherkey.apk
+            files+=(store-0.1.4/store.apk store-0.1.4/test.apk)
+          fi
+          mkdir -p "$RUNNER_TEMP/store-e2e-inputs"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/store-e2e-inputs/commit.txt"
+          sha256sum -- "${files[@]}" > "$RUNNER_TEMP/store-e2e-inputs/inputs.sha256"
+          tar -cf "$RUNNER_TEMP/store-e2e-inputs/inputs.tar" -- "${files[@]}"
+      - name: Share the exact build and fixtures (not signing keys)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          api-level: 30
-          arch: x86_64
-          target: default
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: python3 scripts/android-e2e.py && python3 scripts/parental-state-e2e.py && python3 scripts/upgrade-e2e.py
-      - name: Parental controls with the Store as device owner on Android 11
-        if: ${{ !cancelled() && !inputs.short && !inputs.own_apps && !inputs.self_update && steps.build.outcome == 'success' }}
-        timeout-minutes: 45
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
-        with:
-          api-level: 30
-          arch: x86_64
-          target: default
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -wipe-data -logcat *:V -logcat-output ${{ github.workspace }}/smoke-out/guest-logcat.txt
-          script: python3 scripts/parental-e2e.py
-      - name: Messages, Camera and Car blocked, with the released apps
-        if: ${{ !cancelled() && !inputs.short && !inputs.self_update && steps.build.outcome == 'success' }}
-        timeout-minutes: 45
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
-        with:
-          api-level: 30
-          arch: x86_64
-          target: default
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -wipe-data -logcat *:V -logcat-output ${{ github.workspace }}/smoke-out/guest-logcat-own-apps.txt
-          script: python3 scripts/ownapps-e2e.py store
-      - name: The Store in /system updates itself on Android 11
-        if: ${{ !cancelled() && !inputs.short && !inputs.own_apps && steps.build.outcome == 'success' }}
-        timeout-minutes: 45
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
-        with:
-          api-level: 30
-          arch: x86_64
-          target: default
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -wipe-data -writable-system -logcat *:V -logcat-output ${{ github.workspace }}/smoke-out/guest-logcat-self-update.txt
-          script: python3 scripts/self-update-e2e.py
-      - name: Keep pictures and diagnostics
+          name: store-e2e-inputs
+          path: ${{ runner.temp }}/store-e2e-inputs
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 7
+      - name: Keep host unit-test evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: screenshots
+          name: store-unit-tests-attempt-${{ github.run_attempt }}
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 5
+
+  android-11:
+    name: Android 11 / ${{ matrix.group }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        group: ${{ fromJSON(inputs.short && '["short"]' || inputs.self_update && '["self-update"]' || inputs.own_apps && '["own-apps"]' || '["catalog","offline-upgrade","parental-owner","own-apps","self-update"]') }}
+    env:
+      ANDROID_SERIAL: emulator-5554
+      STORE_QA_GROUP: ${{ matrix.group }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: 'platform-tools'
+      - name: Download and verify this exact run's build and fixtures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/store-e2e-inputs"
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name store-e2e-inputs --dir "$RUNNER_TEMP/store-e2e-inputs"
+          test "$(cat "$RUNNER_TEMP/store-e2e-inputs/commit.txt")" = "$GITHUB_SHA"
+          tar -xf "$RUNNER_TEMP/store-e2e-inputs/inputs.tar"
+          sha256sum -c "$RUNNER_TEMP/store-e2e-inputs/inputs.sha256"
+      - name: Allow runner group to use KVM
+        run: |
+          sudo chown root:"$(id -gn)" /dev/kvm
+          sudo chmod 0660 /dev/kvm
+      - name: Free runner disk for the emulator
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost "$AGENT_TOOLSDIRECTORY/CodeQL"; df -h /
+      - name: Create diagnostics directory
+        run: mkdir -p smoke-out
+      - name: Exercise the selected group on a fresh Android 11 emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: default
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -wipe-data ${{ matrix.group == 'self-update' && '-writable-system' || '' }} -logcat *:V -logcat-output ${{ github.workspace }}/smoke-out/guest-logcat.txt
+          script: bash .github/scripts/store-e2e-group.sh
+      - name: Keep this group's pictures and diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: store-${{ matrix.group }}-attempt-${{ github.run_attempt }}
           path: smoke-out/
           retention-days: 5
           if-no-files-found: ignore
+
+  full-qa:
+    name: All mandatory Store Android 11 groups passed
+    runs-on: ubuntu-24.04
+    needs: [build, android-11]
+    if: ${{ always() && !inputs.short && !inputs.self_update && !inputs.own_apps }}
+    steps:
+      - name: Require shared build and every full QA group
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
+          GROUP_RESULT: ${{ needs.android-11.result }}
+        run: test "$BUILD_RESULT" = success && test "$GROUP_RESULT" = success
