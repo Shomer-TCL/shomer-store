@@ -5,6 +5,9 @@ case "${STORE_QA_GROUP:?Missing native QA group}" in
   catalog)
     python3 scripts/catalog-refresh-e2e.py
     ;;
+  install-progress)
+    python3 scripts/install-progress-e2e.py
+    ;;
   offline-upgrade)
     # These three deliberately share one emulator: ordinary instrumentation leaves state for upgrade.
     python3 scripts/android-e2e.py

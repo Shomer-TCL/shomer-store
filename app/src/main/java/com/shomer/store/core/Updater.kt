@@ -88,13 +88,18 @@ object Updater {
     private fun installCatalog(context: Context, release: Release, onProgress: ((Long) -> Unit)?, required: Boolean,
         allowed: () -> Boolean, onDenied: () -> Installer.Outcome): Installer.Outcome =
         InstallAdmission.ifAllowed(allowed, onDenied) {
-            withInstallAdmission(release.packageName) {
+            withInstallAdmission(release.packageName, release.size) { ticket ->
                 InstallAdmission.ifAllowed(allowed, onDenied) {
                     withStagedApk(File(context.cacheDir, "dl")) { apk ->
-                        val sha = Http.download(release.apkUrl, apk, onProgress)
+                        val sha = Http.download(release.apkUrl, apk) { n ->
+                            InstallWork.change(ticket, InstallWork.Phase.DOWNLOADING, n)
+                            onProgress?.invoke(n)
+                        }
+                        InstallWork.change(ticket, InstallWork.Phase.CHECKING)
                         val checked = Verifier.check(context, apk, release.packageName, release.sha256, sha)
                         // Admission boundary: an already admitted PackageInstaller session is not canceled.
                         InstallAdmission.ifAllowed(allowed, onDenied) {
+                            InstallWork.change(ticket, InstallWork.Phase.INSTALLING)
                             installThenBlock(context, apk, checked, required)
                         }
                     }
@@ -123,8 +128,9 @@ object Updater {
             withStagedApk(File(context.cacheDir, "local")) { apk ->
                 file.inputStream().use { i -> apk.outputStream().use { o -> i.copyTo(o) } }
                 val checked = Verifier.check(context, apk)
-                withInstallAdmission(checked.packageName) {
+                withInstallAdmission(checked.packageName) { ticket ->
                     InstallAdmission.ifAllowed(allowed, { denied() }) {
+                        InstallWork.change(ticket, InstallWork.Phase.INSTALLING)
                         installThenBlock(context, apk, checked, required = false)
                     }
                 }
@@ -132,10 +138,11 @@ object Updater {
         }
     }
 
-    private fun withInstallAdmission(packageName: String, install: () -> Installer.Outcome): Installer.Outcome {
+    private fun withInstallAdmission(packageName: String, total: Long = 0, install: (InstallWork.Ticket) -> Installer.Outcome): Installer.Outcome {
         turns.take(packageName)?.let { return Installer.Outcome(false, it) }
-        return try {
-            install()
+        try {
+            val ticket = InstallWork.begin(packageName, total)
+            return try { install(ticket) } finally { InstallWork.end(ticket) }
         } finally {
             turns.done(packageName)
         }

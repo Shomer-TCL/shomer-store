@@ -17,6 +17,7 @@ import android.widget.TextView
 import com.shomer.store.core.Catalog
 import com.shomer.store.core.Config
 import com.shomer.store.core.Entry
+import com.shomer.store.core.InstallWork
 import com.shomer.store.core.Parental
 import com.shomer.store.core.Policy
 import com.shomer.store.core.ReleaseNotes
@@ -26,6 +27,8 @@ import com.shomer.store.ui.AppDetailLoad
 import com.shomer.store.ui.Bg
 import com.shomer.store.ui.ListDialog
 import com.shomer.store.ui.ListScreen
+import com.shomer.store.ui.InstallWatch
+import com.shomer.store.ui.line
 import com.shomer.store.ui.Row
 import com.shomer.store.ui.Ui
 import com.shomer.store.ui.classifyAppDetail
@@ -43,12 +46,17 @@ class AppActivity : ListScreen() {
     private lateinit var bar: ProgressBar
     private var loadGeneration = 0L
     private var entry: Entry? = null
+    private var facts: List<Row> = emptyList()
     private var version = ""
+    private var activeProgress: InstallWork.Progress? = null
+    private var settling = false
+    private lateinit var installWatch: InstallWatch
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pkg = intent.getStringExtra("pkg") ?: run { finish(); return }
-        actions = AppActions(this, onProgress = { of, p, text -> if (of == pkg) showProgress(p, text) }) { load() }
+        actions = AppActions(this) { load() }
+        installWatch = InstallWatch(this, ::onProgressChanged, actions::reportInstallNotice)
         buildTop()
         soft.set("", "", "")
         showRows(listOf(Row("One moment…", kind = Row.Kind.NOTICE)), 0)
@@ -61,6 +69,8 @@ class AppActivity : ListScreen() {
         if (!::pkg.isInitialized || asked == pkg) return
         setIntent(intent)
         pkg = asked
+        activeProgress = null
+        settling = false
         showProgress(null, null)
         icon.setImageDrawable(null)
         nothing(Row("One moment…", kind = Row.Kind.NOTICE))  // onResume, which follows, loads it
@@ -93,7 +103,15 @@ class AppActivity : ListScreen() {
 
     override fun onResume() {
         super.onResume()
-        if (::pkg.isInitialized && !isFinishing) load()
+        if (::pkg.isInitialized && !isFinishing) {
+            load()
+            installWatch.start()
+        }
+    }
+
+    override fun onPause() {
+        if (::installWatch.isInitialized) installWatch.stop()
+        super.onPause()
     }
 
     private fun load() {
@@ -116,6 +134,10 @@ class AppActivity : ListScreen() {
 
     private fun nothing(row: Row) {
         entry = null
+        facts = emptyList()
+        activeProgress = null
+        settling = false
+        showProgress(null, null)
         header.text = "Store"
         line.text = ""
         chip.visibility = View.GONE
@@ -125,6 +147,7 @@ class AppActivity : ListScreen() {
 
     private fun show(e: Entry, facts: List<Row>) {
         entry = e
+        this.facts = facts
         header.text = e.label
         icon.setImageDrawable(e.icon)
         version = when {
@@ -134,16 +157,41 @@ class AppActivity : ListScreen() {
         }
         val download = e.releases?.latest?.takeIf { e.hasUpdate || !e.installed }?.let { actions.sizeLine(it) }
         if (download != null) version += "\n$download to download"
-        if (bar.visibility != View.VISIBLE) line.text = version
+        val progress = InstallWork.status(e.packageName)
+        activeProgress = progress
+        settling = false
+        showProgress(progress?.percent, progress?.line(this))
         Ui.styleChip(chip, actions.badge(e))
-        chip.visibility = View.VISIBLE
+        chip.visibility = if (progress == null) View.VISIBLE else View.GONE
+        renderRows(e)
+    }
 
+    private fun renderRows(e: Entry) {
         val rows = mutableListOf<Row>()
-        actions.primary(e)?.let { rows += Row(it.label, kind = Row.Kind.BUTTON, onClick = it.run) }
+        if (!settling) actions.primary(e)?.let { rows += Row(it.label, kind = Row.Kind.BUTTON, onClick = it.run) }
         actions.whyOff(e)?.let { rows += Row(if (e.installed) "Update is off" else "Install is off", it, kind = Row.Kind.TEXT) }
         val at = focusedPosition()
         val all = rows + facts
         showRows(all, placeAfter(adapter.rowAt(at), at, all))
+    }
+
+    private fun onProgressChanged(now: Map<String, InstallWork.Progress>) {
+        val e = entry ?: return
+        val previous = activeProgress
+        val current = now[e.packageName]
+        activeProgress = current
+        if (previous != null && current == null) {
+            settling = true
+            showProgress(-1, "Finishing…")
+            chip.visibility = View.GONE
+            renderRows(e)
+            load()  // refresh installed version/actions before re-enabling the same operation
+        } else if (!settling || current != null) {
+            if (current != null) settling = false
+            showProgress(current?.percent, current?.line(this))
+            chip.visibility = if (current == null) View.VISIBLE else View.GONE
+            if (previous == null && current != null) renderRows(e)
+        }
     }
 
     /** Install progress under the app's name. */
@@ -161,17 +209,17 @@ class AppActivity : ListScreen() {
             row?.onClick == null -> ""
             row.kind == Row.Kind.TEXT -> "Read"
             else -> "Select"
-        }, actions.primary(e)?.label ?: "")
+        }, if (settling) "" else actions.primary(e)?.label ?: "")
     }
 
     override fun onMain() {
         val e = entry ?: return super.onMain()
-        actions.primary(e)?.run?.invoke()
+        if (!settling) actions.primary(e)?.run?.invoke()
     }
 
     override fun onMenu() {
         val e = entry ?: return
-        ListDialog(this, "Options", actions.rows(e)).show()
+        ListDialog(this, "Options", if (settling) listOf(Row("Finishing…")) else actions.rows(e)).show()
     }
 
     /** What's new and the facts (run off the main thread: sizes take a moment). */

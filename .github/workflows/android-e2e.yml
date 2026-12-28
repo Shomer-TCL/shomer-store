@@ -255,9 +255,9 @@ jobs:
     timeout-minutes: 80
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 6
       matrix:
-        group: ${{ fromJSON(needs.build.outputs.retry_groups || inputs.short && '["short"]' || inputs.self_update && '["self-update"]' || inputs.own_apps && '["own-apps"]' || '["catalog","offline-upgrade","parental-owner","own-apps","self-update"]') }}
+        group: ${{ fromJSON(needs.build.outputs.retry_groups || inputs.short && '["short"]' || inputs.self_update && '["self-update"]' || inputs.own_apps && '["own-apps"]' || '["catalog","offline-upgrade","parental-owner","own-apps","self-update","install-progress"]') }}
     env:
       ANDROID_SERIAL: emulator-5554
       STORE_QA_GROUP: ${{ matrix.group }}

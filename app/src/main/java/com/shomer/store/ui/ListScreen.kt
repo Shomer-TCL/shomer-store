@@ -23,7 +23,7 @@ import com.shomer.store.dpad.MenuKeyPress
  * Base screen: a title (or a page's own [top]), optional tabs, a status line, one list of cards and the
  * soft-key bar. Left soft key / Menu opens [onMenu]; the right soft key does the main action ([onMain]);
  * Up/Down move one card, and go on while held; Left/Right go to [onLeftRight]; Back goes back. While [keysBlocked] every key but
- * Back is swallowed (an install in progress shows on its card instead of in a dialog).
+ * Back is swallowed for an explicitly locked screen operation; catalog installs never set this flag.
  */
 abstract class ListScreen : Activity() {
 
@@ -202,7 +202,7 @@ abstract class ListScreen : Activity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        // Back may leave an inline installation running; keep all other actions blocked here.
+        // Only explicitly locked screen operations suppress navigation other than Back.
         if (keysBlocked && event.keyCode != KeyEvent.KEYCODE_BACK) return true
         // First, so that any other key ends a held Up or Down.
         if (listKeys.onKey(currentFocus, event)) return true

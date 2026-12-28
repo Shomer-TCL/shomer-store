@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.view.KeyEvent
 import com.shomer.store.core.Catalog
 import com.shomer.store.core.Entry
+import com.shomer.store.core.InstallWork
 import com.shomer.store.core.Parental
 import com.shomer.store.core.Policy
 import com.shomer.store.core.Updater
@@ -15,6 +16,8 @@ import com.shomer.store.ui.AppActions
 import com.shomer.store.ui.Bg
 import com.shomer.store.ui.ListDialog
 import com.shomer.store.ui.ListScreen
+import com.shomer.store.ui.InstallWatch
+import com.shomer.store.ui.line
 import com.shomer.store.ui.Look
 import com.shomer.store.ui.Row
 import com.shomer.store.ui.showSystemNotice
@@ -50,8 +53,10 @@ class MainActivity : ListScreen() {
     private var refreshResult: Catalog.Refresh? = null
     private data class Loaded(val entries: List<Entry>, val refresh: Catalog.Refresh)
     private var catalogBuildFailed = false
-    private data class InstallProgress(val value: Int, val line: String?)
-    private val progressByPackage = mutableMapOf<String, InstallProgress>()
+    private var progressByPackage = emptyMap<String, InstallWork.Progress>()
+    private val settlingPackages = mutableSetOf<String>()
+    private val failedSettlingPackages = mutableSetOf<String>()
+    private lateinit var installWatch: InstallWatch
     private lateinit var actions: AppActions
 
     private val prefs by lazy { getSharedPreferences("store", Context.MODE_PRIVATE) }
@@ -66,7 +71,8 @@ class MainActivity : ListScreen() {
             untouched = false
             pendingFocusPackage = it.getString(STATE_FOCUSED_PACKAGE)
         }
-        actions = AppActions(this, onProgress = { pkg, p, line -> showProgress(pkg, p, line) }) { reload(Reload.LOCAL) }
+        actions = AppActions(this) { reload(Reload.LOCAL) }
+        installWatch = InstallWatch(this, ::showProgress, actions::reportInstallNotice)
         header.text = "Store"
         soft.set("Menu", "", "")
         drawHeader()
@@ -87,7 +93,13 @@ class MainActivity : ListScreen() {
             reload(Reload.LOCAL)
             if (Catalog.shouldRefresh()) reload(Reload.DAILY)
         }
+        installWatch.start()
         showSystemNotice(this)
+    }
+
+    override fun onPause() {
+        if (::installWatch.isInitialized) installWatch.stop()
+        super.onPause()
     }
 
     private fun reload(request: Reload) {
@@ -106,6 +118,7 @@ class MainActivity : ListScreen() {
         if (checking) refreshResult = null
         drawHeader()
         val sys = showSystem
+        val settlingAtStart = settlingPackages.toSet()
         Bg.run(this, {
             Catalog.initialize(applicationContext)
             val result = if (request == Reload.LOCAL) Catalog.Refresh.SKIPPED
@@ -118,8 +131,11 @@ class MainActivity : ListScreen() {
             catalogBuildFailed = res.isFailure
             res.getOrNull()?.let {
                 entries = it.entries
+                settlingPackages.removeAll(settlingAtStart)
+                failedSettlingPackages.removeAll(settlingAtStart)
                 if (it.refresh != Catalog.Refresh.SKIPPED) refreshResult = it.refresh
             }
+            if (res.isFailure) failedSettlingPackages += settlingAtStart
             if (request != Reload.LOCAL && res.isFailure) refreshResult = Catalog.Refresh.FAILED
             if (request == Reload.MANUAL) {
                 toastShort(when (refreshResult) {
@@ -136,12 +152,19 @@ class MainActivity : ListScreen() {
         }
     }
 
-    /** Live install progress on the app's own card; null progress puts the card back. */
-    private fun showProgress(pkg: String, progress: Int?, line: String?) {
-        if (progress == null) progressByPackage.remove(pkg)
-        else progressByPackage[pkg] = InstallProgress(progress, line)
-        val i = shown.indexOfFirst { it.packageName == pkg }
-        if (i >= 0) adapter.update(i, rowFor(shown[i]))
+    /** A foreground screen redraws only changed cards; pending and active work lives outside it. */
+    private fun showProgress(now: Map<String, InstallWork.Progress>) {
+        val old = progressByPackage
+        progressByPackage = now
+        settlingPackages += old.keys - now.keys
+        failedSettlingPackages.removeAll(now.keys)
+        for (i in shown.indices) {
+            val e = shown[i]
+            if (old[e.packageName] != now[e.packageName]) adapter.updateProgress(i, rowFor(e))
+        }
+        val focused = focusedPosition()
+        if (focused >= 0) onRowFocused(focused)
+        if ((old.keys - now.keys).isNotEmpty()) reload(Reload.LOCAL)
     }
 
     private fun inTab(which: Int): List<Entry> = entries.orEmpty().filter {
@@ -225,20 +248,30 @@ class MainActivity : ListScreen() {
             else -> "${e.latestVersion}$size"
         }
         val base = Row(e.label, sub, e.icon, actions.badge(e),
-            onHold = { ListDialog(this, e.label, actions.rows(e)).show() },
+            onHold = { ListDialog(this, e.label, if (e.packageName in settlingPackages) listOf(Row("Finishing…")) else actions.rows(e)).show() },
             onClick = { startActivity(Intent(this, AppActivity::class.java).putExtra("pkg", e.packageName)) })
-        val progress = progressByPackage[e.packageName] ?: return base
-        return base.copy(subtitle = progress.line, progress = progress.value, badge = null)
+        val progress = InstallWork.status(e.packageName)
+            ?: if (e.packageName in failedSettlingPackages) {
+                // The old entry is not authoritative after an install. Keep potentially stale
+                // install/uninstall actions unavailable, but stop the spinner and offer an exact retry.
+                return base.copy(subtitle = "Couldn't refresh. OK to retry.", badge = null,
+                    onHold = null, onClick = { reload(Reload.LOCAL) })
+            } else if (e.packageName in settlingPackages) {
+                return base.copy(subtitle = "Finishing…", progress = -1, badge = null)
+            } else return base
+        return base.copy(subtitle = progress.line(this), progress = progress.percent, badge = null)
     }
 
     override fun onRowFocused(position: Int) {
         val e = shown.getOrNull(position) ?: return
-        soft.set("Menu", "Details", actions.primary(e)?.label ?: "")
+        val retry = e.packageName in failedSettlingPackages && InstallWork.status(e.packageName) == null
+        soft.set("Menu", if (retry) "Retry" else "Details",
+            if (e.packageName in settlingPackages) "" else actions.primary(e)?.label ?: "")
     }
 
     override fun onMain() {
         val e = shown.getOrNull(focusedPosition()) ?: return super.onMain()
-        actions.primary(e)?.run?.invoke()
+        if (e.packageName !in settlingPackages) actions.primary(e)?.run?.invoke()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -257,9 +290,9 @@ class MainActivity : ListScreen() {
     }
 
     override fun onMenu() {
-        val updates = inTab(UPDATES).filter { it.hasUpdate }
+        val updates = inTab(UPDATES).filter { it.hasUpdate && InstallWork.status(it.packageName) == null && it.packageName !in settlingPackages }
         val rows = mutableListOf<Row>()
-        if (updates.size > 1 && !Parental.isOn(this)) rows += Row("Update all", "${updates.size} apps, one after another", onClick = {
+        if (updates.size > 1 && !Parental.isOn(this) && !InstallWork.manualBusy()) rows += Row("Update all", "${updates.size} apps, one after another", onClick = {
             tab = UPDATES
             drawHeader()
             drawList(resetFocus = true)

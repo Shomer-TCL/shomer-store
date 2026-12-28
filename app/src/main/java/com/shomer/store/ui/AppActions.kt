@@ -7,6 +7,7 @@ import android.text.format.Formatter
 import com.shomer.store.core.Config
 import com.shomer.store.core.Entry
 import com.shomer.store.core.Installer
+import com.shomer.store.core.InstallWork
 import com.shomer.store.core.Parental
 import com.shomer.store.core.Policy
 import com.shomer.store.core.Release
@@ -17,13 +18,10 @@ import com.shomer.store.PermissionsActivity
 /** The actions one app offers, as rows. Used by the app screen and the hold-OK menu. */
 class AppActions(
     private val activity: Activity,
-    /** When set, install progress shows on the app's own card (pkg, progress, line) instead of a dialog. */
-    private val onProgress: ((String, Int?, String?) -> Unit)? = null,
     private val refresh: () -> Unit,
 ) {
 
     private val policy = Policy(activity)
-    private var installPending = false
     private var uninstallPending = false
 
     private fun screenOpen(): Boolean = !activity.isFinishing && !activity.isDestroyed
@@ -32,6 +30,7 @@ class AppActions(
     class Primary(val label: String, val run: () -> Unit)
 
     fun primary(e: Entry): Primary? {
+        if (InstallWork.status(e.packageName) != null) return null
         val latest = e.releases?.latest
         return when {
             latest != null && (e.hasUpdate || !e.installed) && !installsOff(e) ->
@@ -58,6 +57,7 @@ class AppActions(
     }
 
     fun rows(e: Entry): List<Row> {
+        InstallWork.status(e.packageName)?.let { return listOf(Row(it.line(activity), kind = Row.Kind.TEXT)) }
         val out = mutableListOf<Row>()
         val self = activity.packageName
         val protected = Config.isProtected(e.packageName, self)
@@ -109,7 +109,7 @@ class AppActions(
             out += Row(if (enabled) "Disable" else "Enable", onClick = {
                 if (enabled) {
                     ListDialog.confirm(activity, "Disable ${e.label}?", "Disable") {
-                        report(policy.setEnabled(e.packageName, false), "Disabled"); refresh()
+                        if (InstallWork.status(e.packageName) == null) { report(policy.setEnabled(e.packageName, false), "Disabled"); refresh() }
                     }
                 } else {
                     report(policy.setEnabled(e.packageName, true), "Enabled"); refresh()
@@ -117,6 +117,7 @@ class AppActions(
             })
             out += Row("Clear data", onClick = {
                 ListDialog.confirm(activity, "Delete all data of ${e.label}?", "Clear data") {
+                    if (InstallWork.status(e.packageName) != null) return@confirm
                     policy.clearData(e.packageName) { result -> activity.runOnUiThread {
                         if (screenOpen()) {
                             when (result) {
@@ -134,7 +135,9 @@ class AppActions(
         out += Row("Permissions", onClick = {
             activity.startActivity(Intent(activity, PermissionsActivity::class.java).putExtra("pkg", e.packageName))
         })
-        return out
+        return out.map { row -> row.copy(onClick = row.onClick?.let { action ->
+            { if (InstallWork.status(e.packageName) == null) action() else activity.toastShort("Install in progress") }
+        }) }
     }
 
     fun sizeLine(r: Release): String? =
@@ -146,82 +149,37 @@ class AppActions(
         }).show()
     }
 
-    /** One after another; an app that fails is named at the end and the rest go on. */
+    /** Update all is one process-owned queue; Back and reopening never stop or duplicate it. */
     fun installAll(all: List<Entry>) {
-        val failed = mutableListOf<String>()
-        var restart = false
-        fun next(i: Int) {
-            if (!screenOpen()) return
-            val e = all.getOrNull(i)
-            if (e == null) {
-                if (restart) askRestart(activity, failed = failed.joinToString(", ").ifEmpty { null })
-                else if (failed.isEmpty()) activity.toastShort("All apps updated")
-                else message("Not updated", failed.joinToString(", "))
-                refresh()
-                return
-            }
-            install(e.releases!!.latest, e.label) { out ->
-                if (out?.ok != true) failed += e.label
-                if (out?.restart == true) restart = true
-                next(i + 1)
-            }
-        }
-        next(0)
+        start(all.mapNotNull { e -> e.releases?.latest?.let { InstallWork.Request(it, e.label) } }, true)
     }
 
-    /** [then] takes the place of the message at the end (used by [installAll]). */
-    fun install(r: Release, label: String, then: ((Installer.Outcome?) -> Unit)? = null) {
-        if (installPending || !screenOpen()) return
-        if (!Updater.mayInstall(activity, r)) {
-            if (then != null) return then(null)
-            message("Not installed", Parental.INSTALLS_OFF)
-            refresh()
-            return
+    fun install(r: Release, label: String) {
+        start(listOf(InstallWork.Request(r, label)))
+    }
+
+    private fun start(plan: List<InstallWork.Request>, batch: Boolean = false) {
+        if (!screenOpen()) return
+        when (InstallWork.start(activity.applicationContext, plan, batch)) {
+            InstallWork.Start.STARTED, InstallWork.Start.ALREADY_RUNNING -> Unit
+            InstallWork.Start.BUSY -> activity.toastShort("Another install is in progress")
         }
-        installPending = true
-        val inline = onProgress
-        if (inline != null) {
-            val screen = activity as? ListScreen
-            screen?.keysBlocked = true
-            inline(r.packageName, -1, "Starting…")
-            val app = activity.applicationContext
-            Bg.run(activity, {
-                Updater.installRelease(app, r, onProgress = { n ->
-                    activity.runOnUiThread {
-                        if (!screenOpen()) return@runOnUiThread
-                        val done = Formatter.formatShortFileSize(activity, n)
-                        when {
-                            r.size > 0 && n >= r.size -> inline(r.packageName, -1, "Installing…")
-                            r.size > 0 -> inline(r.packageName, (n * 100 / r.size).toInt(),
-                                "Downloading ${n * 100 / r.size}% · $done")
-                            else -> inline(r.packageName, -1, "Downloading $done")
-                        }
-                    }
-                })
-            }) { res ->
-                installPending = false
-                screen?.keysBlocked = false
-                inline(r.packageName, null, null)
-                if (then != null) then(res.getOrNull()) else finish(res, "$label ${r.versionName} installed")
+    }
+
+    internal fun reportInstallNotice(n: InstallWork.Notice) {
+        when (n) {
+            is InstallWork.Notice.Single -> finish(n.result, "${n.request.label} ${n.request.release.versionName} installed")
+            is InstallWork.Notice.Batch -> {
+                if (n.restart) askRestart(activity, failed = n.failed.joinToString(", ").ifEmpty { null })
+                else if (n.failed.isEmpty()) activity.toastShort("All apps updated")
+                else message("Not updated", n.failed.joinToString(", "))
+                refresh()
             }
-            return
-        }
-        val busy = BusyDialog(activity, "Downloading $label ${r.versionName}…").also { it.show() }
-        Bg.run(activity, {
-            Updater.installRelease(activity, r, onProgress = { n ->
-                activity.runOnUiThread {
-                    if (screenOpen()) busy.update("Downloading $label… ${Formatter.formatShortFileSize(activity, n)}")
-                }
-            })
-        }) { res ->
-            installPending = false
-            busy.dismiss()
-            finish(res, "$label ${r.versionName} installed")
         }
     }
 
     private fun uninstall(e: Entry) {
-        if (uninstallPending || !screenOpen()) return
+        if (uninstallPending || !screenOpen() || InstallWork.status(e.packageName) != null) return
         uninstallPending = true
         val busy = BusyDialog(activity, "Removing ${e.label}…").also { it.show() }
         Bg.run(activity, { Parental.uninstall(activity.applicationContext, e.packageName) }) { res ->
@@ -257,7 +215,7 @@ class AppActions(
     }
 
     private fun open(pkg: String) {
-        if (!screenOpen()) return
+        if (!screenOpen() || InstallWork.status(pkg) != null) return
         try {
             val intent = openIntent(pkg)
             if (intent == null) {

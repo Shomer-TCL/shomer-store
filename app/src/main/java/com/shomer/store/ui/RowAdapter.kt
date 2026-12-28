@@ -33,8 +33,8 @@ class RowAdapter(
         notifyDataSetChanged()
     }
 
-    /** Change one card in place (keeps focus): used for live progress. */
-    fun update(position: Int, row: Row) {
+    /** Change only one exact live app card's presentation; an in-flight OK still targets that card. */
+    fun updateProgress(position: Int, row: Row) {
         if (position !in rows.indices) return
         rows = rows.toMutableList().also { it[position] = row }
         notifyItemChanged(position, PAYLOAD)
@@ -49,8 +49,9 @@ class RowAdapter(
     override fun getItemViewType(position: Int): Int = rows[position].kind.ordinal
 
     override fun onBindViewHolder(holder: Holder, position: Int, payloads: MutableList<Any>) {
-        if (payloads.isNotEmpty()) {
-            holder.ok.cancel()
+        if (payloads.isNotEmpty() && payloads.all { it == PAYLOAD }) {
+            // Only MainActivity updates a known unchanged app identity here. Full list/identity
+            // changes still cancel held keys in the full bind below.
             bindText(holder, rows[position])
         } else onBindViewHolder(holder, position)
     }
