@@ -20,6 +20,10 @@ on:
         type: string
         required: false
         default: ''
+      early_catalog_only:
+        description: Retest only the failed catalog now, without credit for pending original groups (requires the exact reuse run)
+        type: boolean
+        default: false
   push:
     branches: [main, 'store-*', full-parental]
     paths:
@@ -34,7 +38,7 @@ permissions:
 
 jobs:
   build:
-    name: ${{ inputs.reuse_failed_catalog_run && 'Verify original Store APKs and failed groups' || 'Shared Store APK, unit tests and fixtures' }}
+    name: ${{ inputs.early_catalog_only && 'Verify original Store APKs for catalog-only retest' || inputs.reuse_failed_catalog_run && 'Verify original Store APKs and failed groups' || 'Shared Store APK, unit tests and fixtures' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     outputs:
@@ -48,6 +52,7 @@ jobs:
           SELF_UPDATE: ${{ inputs.self_update }}
           OWN_APPS: ${{ inputs.own_apps }}
           REUSE: ${{ inputs.reuse_failed_catalog_run }}
+          EARLY_CATALOG_ONLY: ${{ inputs.early_catalog_only }}
         run: |
           count=0
           for selected in "$SHORT" "$SELF_UPDATE" "$OWN_APPS"; do
@@ -55,6 +60,10 @@ jobs:
           done
           if [[ -n "$REUSE" && "$REUSE" != 52341539968 ]]; then
             echo 'Only the exact original Store run is allowed for this repair.' >&2
+            exit 1
+          fi
+          if [[ "$EARLY_CATALOG_ONLY" == true && "$REUSE" != 52341539968 ]]; then
+            echo 'Early catalog-only QA requires the exact original run.' >&2
             exit 1
           fi
           if (( count > 1 )) || { [[ -n "$REUSE" ]] && (( count != 0 )); }; then
@@ -71,6 +80,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PRIOR: ${{ inputs.reuse_failed_catalog_run }}
+          EARLY_CATALOG_ONLY: ${{ inputs.early_catalog_only }}
         run: |
           set -euo pipefail
           [[ "$PRIOR" == 52341539968 ]]
@@ -78,7 +88,12 @@ jobs:
           artifact=18069591644
           digest=sha256:71240f9c3c2bde163466c289e9953d2f6bc693225c11abd1323ee8d0b0d81ea9
           prior=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PRIOR")
-          jq -e --arg base "$base" '.head_sha == $base and .run_attempt == 1 and .status == "completed" and .conclusion == "failure" and .event == "workflow_dispatch" and .path == ".github/workflows/android-e2e.yml"' <<< "$prior" >/dev/null
+          jq -e --arg base "$base" '.head_sha == $base and .run_attempt == 1 and .event == "workflow_dispatch" and .path == ".github/workflows/android-e2e.yml"' <<< "$prior" >/dev/null
+          if [[ "$EARLY_CATALOG_ONLY" == true ]]; then
+            jq -e '.status == "in_progress" or (.status == "completed" and .conclusion == "failure")' <<< "$prior" >/dev/null
+          else
+            jq -e '.status == "completed" and .conclusion == "failure"' <<< "$prior" >/dev/null
+          fi
           git merge-base --is-ancestor "$base" "$GITHUB_SHA"
           git diff --name-only "$base" "$GITHUB_SHA" > "$RUNNER_TEMP/store-reuse-changes.txt"
           while IFS= read -r file; do
@@ -90,12 +105,19 @@ jobs:
           grep -Fx 'scripts/catalog-refresh-e2e.py' "$RUNNER_TEMP/store-reuse-changes.txt"
           jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PRIOR/jobs?filter=latest&per_page=100")
           jq -e '[.jobs[] | select(.name=="Shared Store APK, unit tests and fixtures") | [.id,.status,.conclusion]] == [[161885885299,"completed","success"]]' <<< "$jobs" >/dev/null
-          jq -e '[.jobs[] | select(.name=="All mandatory Store Android 11 groups passed") | [.status,.conclusion]] == [["completed","failure"]]' <<< "$jobs" >/dev/null
           expected='["catalog","offline-upgrade","parental-owner","own-apps","self-update"]'
           jq -e --argjson expected "$expected" '[.jobs[] | select(.name|startswith("Android 11 / ")) | .name|sub("^Android 11 / ";"")] | sort == ($expected|sort)' <<< "$jobs" >/dev/null
-          jq -e '[.jobs[]|select(.name|startswith("Android 11 / "))]|all(.status=="completed" and (.conclusion=="success" or .conclusion=="failure"))' <<< "$jobs" >/dev/null
-          groups=$(jq -c '[.jobs[] | select((.name|startswith("Android 11 / ")) and .conclusion=="failure") | .name|sub("^Android 11 / ";"")]' <<< "$jobs")
-          jq -e 'index("catalog") != null' <<< "$groups" >/dev/null
+          jq -e '[.jobs[] | select(.name=="Android 11 / catalog") | [.id,.status,.conclusion]] == [[161887742780,"completed","failure"]]' <<< "$jobs" >/dev/null
+          if [[ "$EARLY_CATALOG_ONLY" == true ]]; then
+            # No outcome is inherited for any other group, whether pending, passed or failed.
+            groups='["catalog"]'
+            echo 'Catalog-only retest: the original four other groups must still be checked separately.'
+          else
+            jq -e '[.jobs[] | select(.name=="All mandatory Store Android 11 groups passed") | [.status,.conclusion]] == [["completed","failure"]]' <<< "$jobs" >/dev/null
+            jq -e '[.jobs[]|select(.name|startswith("Android 11 / "))]|all(.status=="completed" and (.conclusion=="success" or .conclusion=="failure"))' <<< "$jobs" >/dev/null
+            groups=$(jq -c '[.jobs[] | select((.name|startswith("Android 11 / ")) and .conclusion=="failure") | .name|sub("^Android 11 / ";"")]' <<< "$jobs")
+            jq -e 'index("catalog") != null' <<< "$groups" >/dev/null
+          fi
           original=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact")
           jq -e --arg base "$base" --arg digest "$digest" --argjson prior "$PRIOR" '.name=="store-e2e-inputs" and .expired==false and .digest==$digest and .workflow_run.id==$prior and .workflow_run.head_sha==$base' <<< "$original" >/dev/null
           listed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PRIOR/artifacts?name=store-e2e-inputs")
@@ -312,10 +334,25 @@ jobs:
     name: Verified original Store build and failed Android 11 groups passed
     runs-on: ubuntu-24.04
     needs: [build, android-11]
-    if: ${{ always() && inputs.reuse_failed_catalog_run }}
+    if: ${{ always() && inputs.reuse_failed_catalog_run && !inputs.early_catalog_only }}
     steps:
       - name: Require verified original APKs and every selected failed group
         env:
           BUILD_RESULT: ${{ needs.build.result }}
           GROUP_RESULT: ${{ needs.android-11.result }}
         run: test "$BUILD_RESULT" = success && test "$GROUP_RESULT" = success
+
+  catalog-only-qa:
+    name: Verified exact original Store build and catalog-only retest passed (not full QA)
+    runs-on: ubuntu-24.04
+    needs: [build, android-11]
+    if: ${{ always() && inputs.early_catalog_only && inputs.reuse_failed_catalog_run }}
+    steps:
+      - name: Require only the verified original APK and catalog retest
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
+          GROUP_RESULT: ${{ needs.android-11.result }}
+          RETRIED: ${{ needs.build.outputs.retry_groups }}
+        run: |
+          test "$BUILD_RESULT" = success && test "$GROUP_RESULT" = success && test "$RETRIED" = '["catalog"]' || exit 1
+          echo 'Catalog-only evidence. No claim is made for any other original Android group.'
