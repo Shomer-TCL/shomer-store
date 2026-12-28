@@ -303,6 +303,15 @@ def wait_over(seconds):
     until("the wait is over", lambda: visible("Parental controls password") and not visible("Too many wrong tries"), seconds)
 
 
+def visible_tabs():
+    bar = next((n for n in ui().iter("node")
+                if n.get("resource-id", "").endswith("/screen_tabs")), None)
+    if bar is None:
+        return []
+    return [(text(n).split(" ")[0], n.get("selected") == "true")
+            for n in bar.iter("node") if re.fullmatch(r"(Updates|Installed|New)( \d+)?", text(n))]
+
+
 def tab(name):
     for _ in range(4):
         if any(n.get("selected") == "true" and re.fullmatch(name + r"( \d+)?", text(n)) for n in ui().iter("node")):
@@ -439,7 +448,7 @@ def update_off(name):
     """The Store's own page of an app with an update, while the controls are on."""
     while_on(f"{name}'s page")
     store()
-    tab("Updates")
+    tab("Installed")
     pick(name)
     until(f"{name}'s page", lambda: field("screen_title") == name)
     time.sleep(1)
@@ -450,6 +459,7 @@ def update_works(name, pkg, version_name):
     """The same page's one key, while they are off."""
     while_off(f"{name}'s update")
     store()
+    tab("Updates")
     until(f"{name}'s update", lambda: badge(name) == "Update", 60)
     go(name)
     need(field("soft_right") == "Update", "off: Update is there")
@@ -911,6 +921,16 @@ def main():
         store()
         shot("20-store-while-on")
         need(visible("Parental controls are on"), "the Store says so on its first screen")
+        need(visible_tabs() == [("Installed", True)], "on: only Installed is visible and selected")
+        for direction in ("DPAD_LEFT", "DPAD_RIGHT", "DPAD_RIGHT", "DPAD_LEFT"):
+            key(direction)
+            need(visible_tabs() == [("Installed", True)], "on: left/right never selects hidden tabs")
+        adb("shell", "input", "keyevent", "--longpress", "KEYCODE_DPAD_RIGHT")
+        need(visible_tabs() == [("Installed", True)], "on: held right cannot select a hidden tab")
+        key("SOFT_LEFT")
+        until("menu", lambda: field("soft_left") == "Close")
+        need("Update all" not in titles(), "on: Update all is not offered")
+        key("BACK")
         seen = set()
         for _ in range(3):
             for _ in range(4):
@@ -1046,9 +1066,20 @@ def main():
         need(opens(GAMES) == 2, "off: the blocked app opens and has its data")
         need(opens(MAPS) >= 2, "off: the only-in-the-car app opens and has its data")
         need(in_launcher(GAMES) and in_launcher(MAPS), "off: both are back among the launcher's apps")
+        store()
+        need([name for name, selected in visible_tabs()] == ["Updates", "Installed", "New"],
+             "off: all three tabs return")
+        tab("New")
+        need(("New", True) in visible_tabs(), "off: New can be selected again")
+        tab("Updates")
+        need(("Updates", True) in visible_tabs(), "off: Updates can be selected again")
         update_works("Radio", RADIO, "2.0")
+        store()
+        tab("New")
         open_controls(SECOND)
         switch(True)
+        store()
+        need(visible_tabs() == [("Installed", True)], "on again: former New selection resets to Installed")
         blocked(GAMES, "On again: Blocked")
         blocked(MAPS, "On again: Only in the car")
         open_controls(SECOND)

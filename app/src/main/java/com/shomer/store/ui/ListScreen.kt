@@ -82,6 +82,7 @@ abstract class ListScreen : Activity() {
             visibility = View.GONE
         }
         tabBar = LinearLayout(this).apply {
+            id = R.id.screen_tabs
             orientation = LinearLayout.HORIZONTAL
             visibility = View.GONE
         }

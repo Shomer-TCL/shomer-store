@@ -10,6 +10,7 @@
     <item name="soft_right" type="id" />
     <item name="screen_title" type="id" />
     <item name="screen_status" type="id" />
+    <item name="screen_tabs" type="id" />
     <item name="password_field" type="id" />
     <item name="password_note" type="id" />
     <item name="password_keys" type="id" />

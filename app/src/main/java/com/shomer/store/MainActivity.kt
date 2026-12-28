@@ -9,8 +9,13 @@ import com.shomer.store.core.Catalog
 import com.shomer.store.core.Entry
 import com.shomer.store.core.InstallWork
 import com.shomer.store.core.Parental
+import com.shomer.store.core.ParentalState
 import com.shomer.store.core.Policy
 import com.shomer.store.core.Updater
+import com.shomer.store.core.StoreTabs
+import com.shomer.store.core.StoreTabs.UPDATES
+import com.shomer.store.core.StoreTabs.INSTALLED
+import com.shomer.store.core.StoreTabs.NEW
 import com.shomer.store.dpad.TabKeys
 import com.shomer.store.ui.AppActions
 import com.shomer.store.ui.Bg
@@ -26,7 +31,7 @@ import java.text.DateFormat
 import java.util.Date
 
 /**
- * Three tabs with their counts: Updates, Installed, New (published, not on this phone). Left/Right switches.
+ * Updates, Installed and New tabs with their counts; only Installed while parental controls are on. Left/Right switches visible tabs.
  * OK opens an app's page, the right soft key does its main action at once, the left one opens the menu,
  * holding OK shows everything the app allows.
  */
@@ -35,9 +40,6 @@ class MainActivity : ListScreen() {
     private companion object {
         const val STATE_TAB = "store.tab"
         const val STATE_FOCUSED_PACKAGE = "store.focusedPackage"
-        const val UPDATES = 0
-        const val INSTALLED = 1
-        const val NEW = 2
     }
 
     private var tab = INSTALLED
@@ -67,7 +69,7 @@ class MainActivity : ListScreen() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         savedInstanceState?.let {
-            tab = it.getInt(STATE_TAB, INSTALLED).coerceIn(UPDATES, NEW)
+            tab = StoreTabs.normalize(it.getInt(STATE_TAB, INSTALLED), Parental.isOn(this))
             untouched = false
             pendingFocusPackage = it.getString(STATE_FOCUSED_PACKAGE)
         }
@@ -83,12 +85,17 @@ class MainActivity : ListScreen() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putInt(STATE_TAB, tab)
+        outState.putInt(STATE_TAB, StoreTabs.normalize(tab, Parental.isOn(this)))
         outState.putString(STATE_FOCUSED_PACKAGE, shown.getOrNull(focusedPosition())?.packageName ?: pendingFocusPackage)
     }
 
     override fun onResume() {
         super.onResume()
+        // Parental controls can have changed while their page was in front, even
+        // while the first catalog load was pending. Never wait for the network to
+        // remove a tab (and its old rows) that is no longer available.
+        drawHeader()
+        drawList()
         if (entries != null) {
             reload(Reload.LOCAL)
             if (Catalog.shouldRefresh()) reload(Reload.DAILY)
@@ -145,7 +152,7 @@ class MainActivity : ListScreen() {
             }
             val followUp = pendingReload
             pendingReload = null
-            if (untouched && tab == INSTALLED && entries.orEmpty().any { it.hasUpdate }) tab = UPDATES
+            tab = StoreTabs.initial(tab, Parental.isOn(this), untouched, entries.orEmpty().any { it.hasUpdate })
             drawHeader()
             drawList()
             if (followUp != null) reload(followUp)
@@ -167,21 +174,35 @@ class MainActivity : ListScreen() {
         if ((old.keys - now.keys).isNotEmpty()) reload(Reload.LOCAL)
     }
 
-    private fun inTab(which: Int): List<Entry> = entries.orEmpty().filter {
-        when (which) {
-            UPDATES -> it.hasUpdate || it.state?.waiting != null
-            INSTALLED -> it.installed
-            else -> !it.installed
+    private fun inTab(which: Int, parental: ParentalState = Parental.state(this)): List<Entry> {
+        if (which !in StoreTabs.visible(parental.on)) return emptyList()
+        return entries.orEmpty().filter {
+            // A previous background build may predate a parental change.
+            !parental.isBlocked(it.packageName) && when (which) {
+                UPDATES -> it.hasUpdate || it.state?.waiting != null
+                INSTALLED -> it.installed
+                NEW -> !it.installed
+                else -> false
+            }
         }
     }
 
     private fun online(): Boolean = getSystemService(ConnectivityManager::class.java)?.activeNetwork != null
 
     private fun drawHeader() {
-        setTabs(listOf("Updates", "Installed", "New").mapIndexed { i, name ->
-            val n = if (entries == null) 0 else inTab(i).size
+        val parental = Parental.state(this)
+        val parentalOn = parental.on
+        val visible = StoreTabs.visible(parentalOn)
+        tab = StoreTabs.normalize(tab, parentalOn)
+        setTabs(visible.map { which ->
+            val name = when (which) {
+                UPDATES -> "Updates"
+                NEW -> "New"
+                else -> "Installed"
+            }
+            val n = inTab(which, parental).size
             if (n == 0) name else "$name $n"
-        }, tab)
+        }, visible.indexOf(tab))
         val failed = Catalog.releasesError != null || refreshResult == Catalog.Refresh.FAILED
         val policyStatus = when {
             Parental.isOn(this) -> "Parental controls are on: installs and updates are off."
@@ -207,9 +228,11 @@ class MainActivity : ListScreen() {
     }
 
     private fun drawList(resetFocus: Boolean = false) {
+        val parental = Parental.state(this)
+        tab = StoreTabs.normalize(tab, parental.on)
         val oldPosition = focusedPosition()
         val focusedPackage = if (resetFocus) null else shown.getOrNull(oldPosition)?.packageName ?: pendingFocusPackage
-        shown = inTab(tab)
+        shown = inTab(tab, parental)
         if (shown.isEmpty()) {
             pendingFocusPackage = focusedPackage
             showRows(listOf(emptyRow()), 0)
@@ -280,9 +303,20 @@ class MainActivity : ListScreen() {
     }
 
     override fun onLeftRight(event: KeyEvent): Boolean {
-        val next = TabKeys.next(event, currentFocus, tab, 3) ?: return false
-        if (next != tab) {
-            tab = next
+        val parentalOn = Parental.isOn(this)
+        val visible = StoreTabs.visible(parentalOn)
+        if (parentalOn) {
+            if (tab != INSTALLED) {
+                drawHeader()
+                drawList()
+            }
+            // Left/right never navigate to a hidden tab, including on hold or release.
+            return true
+        }
+        val current = visible.indexOf(StoreTabs.normalize(tab, false))
+        val next = TabKeys.next(event, currentFocus, current, visible.size) ?: return false
+        if (visible[next] != tab) {
+            tab = visible[next]
             drawHeader()
             drawList(resetFocus = true)
         }
@@ -293,10 +327,16 @@ class MainActivity : ListScreen() {
         val updates = inTab(UPDATES).filter { it.hasUpdate && InstallWork.status(it.packageName) == null && it.packageName !in settlingPackages }
         val rows = mutableListOf<Row>()
         if (updates.size > 1 && !Parental.isOn(this) && !InstallWork.manualBusy()) rows += Row("Update all", "${updates.size} apps, one after another", onClick = {
-            tab = UPDATES
-            drawHeader()
-            drawList(resetFocus = true)
-            actions.installAll(updates.sortedBy { Updater.turn(this, it.packageName) })
+            if (Parental.isOn(this)) {
+                // A dialog queued before controls turned on cannot restore a hidden tab.
+                drawHeader()
+                drawList()
+            } else {
+                tab = UPDATES
+                drawHeader()
+                drawList(resetFocus = true)
+                actions.installAll(updates.sortedBy { Updater.turn(this, it.packageName) })
+            }
         })
         rows += Row("Check for updates", onClick = { reload(Reload.MANUAL) })
         rows += Row("Parental controls", if (Parental.isOn(this)) "On" else null,
