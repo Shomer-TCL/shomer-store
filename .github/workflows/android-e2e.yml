@@ -311,9 +311,20 @@ jobs:
           mkdir -p "$RUNNER_TEMP/store-e2e-inputs"
           [[ "$ARTIFACT_RUN" =~ ^[0-9]+$ && "$ARTIFACT_COMMIT" =~ ^[0-9a-f]{40}$ ]]
           if [[ "$ARTIFACT_RUN" != "$GITHUB_RUN_ID" ]]; then
-            [[ "$ARTIFACT_RUN" == 52341539968 && "$ARTIFACT_COMMIT" == 85f337011d7c44a98d182d4c3dad7c211e3027cd ]]
+            case "$ARTIFACT_RUN:$ARTIFACT_COMMIT" in
+              52341539968:85f337011d7c44a98d182d4c3dad7c211e3027cd)
+                artifact=18069591644
+                digest=sha256:71240f9c3c2bde163466c289e9953d2f6bc693225c11abd1323ee8d0b0d81ea9
+                ;;
+              52379245356:e6930ec9e1afda98f889ad7b3ee54b3697a266b3)
+                artifact=18086185843
+                digest=sha256:7b27a7519a3fb2f625554c9430d2592a687c408fda8f0fd7afa4d8e9a5b20697
+                ;;
+              *) echo "Unapproved original Store run or commit: $ARTIFACT_RUN $ARTIFACT_COMMIT" >&2; exit 1 ;;
+            esac
             listed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARTIFACT_RUN/artifacts?name=store-e2e-inputs")
-            jq -e '[.artifacts[] | [.id,.expired,.digest]] == [[18069591644,false,"sha256:71240f9c3c2bde163466c289e9953d2f6bc693225c11abd1323ee8d0b0d81ea9"]]' <<< "$listed" >/dev/null
+            jq -e --argjson artifact "$artifact" --arg digest "$digest" --argjson run "$ARTIFACT_RUN" --arg commit "$ARTIFACT_COMMIT" '[.artifacts[] | [.id,.expired,.digest,.workflow_run.id,.workflow_run.head_sha]] == [[$artifact,false,$digest,$run,$commit]]' <<< "$listed" >/dev/null
+            echo "Verified pinned original Store fixture $artifact for run $ARTIFACT_RUN"
           else
             [[ "$ARTIFACT_COMMIT" == "$GITHUB_SHA" ]]
           fi
