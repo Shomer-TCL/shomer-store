@@ -85,6 +85,54 @@ internal object SystemUpdate {
     fun isSystemApp(c: Context, pkg: String): Boolean =
         pkg != c.packageName && isSystemApp(Verifier.installedInfo(c, pkg)?.applicationInfo?.flags ?: 0)
 
+    /** A deliberately narrow exception: never remove the ROM copy or any other core package. */
+    fun rollbackTarget(pkg: String, flags: Int): Boolean =
+        (pkg == "com.android.webview" || pkg == "com.android.phone") &&
+            flags and ApplicationInfo.FLAG_SYSTEM != 0 &&
+            flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP != 0 &&
+            flags and ApplicationInfo.FLAG_INSTALLED != 0
+
+    fun rollbackVersion(c: Context, pkg: String): Long? = runCatching {
+        val pi = Verifier.installedInfo(c, pkg) ?: return null
+        if (!rollbackTarget(pkg, pi.applicationInfo?.flags ?: 0) ||
+            !Policy(c).isDeviceOwner || !Updater.manualInstallsAllowed(c) ||
+            waiting(c, pkg) != null || Parental.isBlocked(c, pkg) ||
+            !Verifier.installedAllowed(c, pkg)) return null
+        pi.longVersionCode
+    }.getOrNull()
+
+    /** Called through Updater's per-package admission. Android performs the update removal.
+     * Re-read eligibility and the exact version after confirmation and never remove a replacement.
+     */
+    @Synchronized
+    fun rollback(c: Context, pkg: String, version: Long): Installer.Outcome {
+        if (rollbackVersion(c, pkg) != version)
+            return Installer.Outcome(false, "This update is no longer eligible. Refresh and try again.")
+        if (c.getSystemService(TelephonyManager::class.java)?.callState != TelephonyManager.CALL_STATE_IDLE)
+            return Installer.Outcome(false, "End the call first.")
+        val dpm = c.getSystemService(DevicePolicyManager::class.java)
+        val policy = Policy(c)
+        val admin = policy.admin
+        // Lift only the Store's own uninstall lock, just as the existing crash recovery does.
+        // Android and every other administrator's restrictions stay in force.
+        val blocked = dpm.isUninstallBlocked(admin, pkg)
+        val out = try {
+            if (blocked) dpm.setUninstallBlocked(admin, pkg, false)
+            Installer.uninstallVersion(c, pkg, version)
+        } finally {
+            if (blocked) dpm.setUninstallBlocked(admin, pkg, true)
+        }
+        if (!out.ok) return out
+        val after = Verifier.installedInfo(c, pkg)
+        val flags = after?.applicationInfo?.flags ?: 0
+        if (after == null || flags and ApplicationInfo.FLAG_SYSTEM == 0 ||
+            flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP != 0 || after.longVersionCode >= version)
+            return Installer.Outcome(false, "Could not verify the ROM version. Refresh and check the installed version.")
+        prefs(c).edit().remove("watch:$pkg").commit()
+        notice(c, "ROM version restored.", restart = true)
+        return Installer.Outcome(true, "ROM version restored. Restart to finish.", restart = true)
+    }
+
     // ---- what is written down -----------------------------------------------------------------
 
     fun all(c: Context): List<Waiting> = prefs(c).all.keys.filter { it.startsWith("w:") }.sorted().mapNotNull { waiting(c, it.drop(2)) }
@@ -270,7 +318,9 @@ internal object SystemUpdate {
         return stopped
     }
 
+    @Synchronized
     private fun takeOff(c: Context, w: Waiting, name: String) {
+        if (Verifier.installedVersionCode(c, w.pkg) != w.to) return
         Log.w(TAG, "${w.pkg} ${w.name} keeps stopping: taking it off")
         val flags = Verifier.installedInfo(c, w.pkg)?.applicationInfo?.flags ?: 0
         if (flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP == 0) return // nothing under it to go back to

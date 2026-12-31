@@ -149,7 +149,7 @@ object Catalog {
         val ai = pi.applicationInfo ?: return null
         if (ai.flags and ApplicationInfo.FLAG_INSTALLED == 0) return null
         val system = ai.flags and ApplicationInfo.FLAG_SYSTEM != 0
-        if (system && !showSystem && rel == null) return null
+        if (system && !showSystem && rel == null && !SystemUpdate.rollbackTarget(pi.packageName, ai.flags)) return null
         val pm = context.packageManager
         val locales = context.resources.configuration.locales.toLanguageTags()
         val look = looks[pi.packageName]?.takeIf { it.updated == pi.lastUpdateTime && it.locales == locales }

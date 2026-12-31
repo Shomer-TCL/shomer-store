@@ -148,6 +148,13 @@ object Updater {
         }
     }
 
+    /** Serialize manual rollback with downloads, required updates and Store self-update. */
+    fun rollbackSystemUpdate(context: Context, pkg: String, version: Long): Installer.Outcome =
+        withInstallAdmission(pkg) { ticket ->
+            InstallWork.change(ticket, InstallWork.Phase.INSTALLING)
+            SystemUpdate.rollback(context, pkg, version)
+        }
+
     /** Background run: fetch releases and apply forced updates silently. Returns a short summary. */
     fun runForced(context: Context, shouldStop: () -> Boolean = { false }): String {
         val all = Releases.fetch()

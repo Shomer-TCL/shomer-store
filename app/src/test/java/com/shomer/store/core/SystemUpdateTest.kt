@@ -18,6 +18,18 @@ class SystemUpdateTest {
         assertFalse(SystemUpdate.isSystemApp(0))
     }
 
+    @Test fun rollbackOnlyExactInstalledUpdatedSystemTargets() {
+        val flags = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP or ApplicationInfo.FLAG_INSTALLED
+        for (pkg in listOf("com.android.phone", "com.android.webview")) {
+            assertTrue(SystemUpdate.rollbackTarget(pkg, flags))
+            assertFalse(SystemUpdate.rollbackTarget(pkg, flags and ApplicationInfo.FLAG_SYSTEM.inv()))
+            assertFalse(SystemUpdate.rollbackTarget(pkg, flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP.inv()))
+            assertFalse(SystemUpdate.rollbackTarget(pkg, flags and ApplicationInfo.FLAG_INSTALLED.inv()))
+        }
+        for (pkg in listOf("com.shomer.phone", "com.shomer.store", "com.android.systemui", "com.android.webview.test"))
+            assertFalse(SystemUpdate.rollbackTarget(pkg, flags))
+    }
+
     @Test fun waitsUntilTheRestart() {
         assertEquals(End.WAITING, SystemUpdate.end(prepared, 30, 4, ready = true))
         // The Store was started again between putting it in and the restart.

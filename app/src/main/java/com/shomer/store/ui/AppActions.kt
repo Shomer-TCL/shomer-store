@@ -12,6 +12,7 @@ import com.shomer.store.core.Parental
 import com.shomer.store.core.Policy
 import com.shomer.store.core.Release
 import com.shomer.store.core.Updater
+import com.shomer.store.core.SystemUpdate
 import com.shomer.store.core.Verifier
 import com.shomer.store.PermissionsActivity
 
@@ -87,6 +88,16 @@ class AppActions(
 
         if (openIntent(e.packageName) != null) {
             out += Row("Open", onClick = { open(e.packageName) })
+        }
+        val rollbackVersion = SystemUpdate.rollbackVersion(activity, e.packageName)
+        if (rollbackVersion != null) {
+            out += Row("Uninstall updates", "Restore the ROM version", onClick = {
+                val target = if (e.packageName == "com.android.phone") "TeleService" else "WebView"
+                ListDialog(activity, "Restore ROM $target?\nApp data may be lost.", listOf(
+                    Row("Cancel", onClick = {}),
+                    Row("Uninstall updates", "Restart required", onClick = { rollback(e, rollbackVersion) }),
+                )).show()
+            })
         }
         if (!protected && !e.system) {
             out += Row("Uninstall", onClick = {
@@ -175,6 +186,20 @@ class AppActions(
                 else message("Not updated", n.failed.joinToString(", "))
                 refresh()
             }
+        }
+    }
+
+    private fun rollback(e: Entry, version: Long) {
+        if (uninstallPending || !screenOpen() || InstallWork.status(e.packageName) != null) return
+        uninstallPending = true
+        val busy = BusyDialog(activity, "Restoring ROM version…").also { it.show() }
+        Bg.run(activity, { Updater.rollbackSystemUpdate(activity.applicationContext, e.packageName, version) }) { res ->
+            uninstallPending = false
+            busy.dismiss()
+            if (res.getOrNull()?.restart == true) {
+                showSystemNotice(activity)
+                refresh()
+            } else finish(res, "ROM version restored")
         }
     }
 

@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.content.pm.VersionedPackage
 import android.os.SystemClock
 import android.util.Log
 import java.io.File
@@ -151,14 +152,21 @@ object Installer {
         if (installer.getSessionInfo(id) != null) runCatching { installer.abandonSession(id) }
     }
 
-    fun uninstall(context: Context, packageName: String): Outcome {
+    fun uninstall(context: Context, packageName: String): Outcome =
+        uninstall(context) { sender -> context.packageManager.packageInstaller.uninstall(packageName, sender) }
+
+    /** Exact-version removal, used only for confirmed, eligible system-update rollbacks. */
+    fun uninstallVersion(context: Context, pkg: String, version: Long): Outcome =
+        uninstall(context) { sender -> context.packageManager.packageInstaller.uninstall(VersionedPackage(pkg, version), sender) }
+
+    private fun uninstall(context: Context, request: (android.content.IntentSender) -> Unit): Outcome {
         val waiter = Waiter()
         var id: Int
         do {
             id = nextRemovalId.getAndUpdate { if (it == Int.MAX_VALUE) 0x40000000 else it + 1 }
         } while (waiters.putIfAbsent(id, waiter) != null)
         return try {
-            context.packageManager.packageInstaller.uninstall(packageName, resultSender(context, id))
+            request(resultSender(context, id))
             if (!waiter.latch.await(2, TimeUnit.MINUTES)) Outcome(false, "Uninstall timed out") else waiter.outcome
         } catch (e: Exception) {
             Outcome(false, e.message ?: e.javaClass.simpleName)
