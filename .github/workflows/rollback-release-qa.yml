@@ -76,11 +76,12 @@ jobs:
             adb shell wm density 160
             adb shell input keyevent 82
             adb install retained/release.apk
-            adb install retained/qa.apk
+            adb install -t retained/qa.apk
             adb pull "$(adb shell pm path com.shomer.store | tr -d '\r' | sed 's/^package://')" pulled-release.apk
             cmp retained/release.apk pulled-release.apk
             adb shell am instrument -w -r -e rollbackOnly 1 com.shomer.store.test/com.shomer.store.ParentalInstrumentation | tee rollback-result.txt
             grep -F 'PASS rollback native:' rollback-result.txt
+            grep -F 'INSTRUMENTATION_CODE: -1' rollback-result.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
