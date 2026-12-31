@@ -17,10 +17,15 @@ import com.shomer.store.core.Verifier
 import com.shomer.store.PermissionsActivity
 
 /** The actions one app offers, as rows. Used by the app screen and the hold-OK menu. */
-class AppActions(
+class AppActions internal constructor(
     private val activity: Activity,
     private val refresh: () -> Unit,
+    private val rollbackEligible: (String) -> Long?,
+    private val performRollback: (String, Long) -> Installer.Outcome,
 ) {
+    constructor(activity: Activity, refresh: () -> Unit) : this(activity, refresh,
+        { pkg -> SystemUpdate.rollbackVersion(activity, pkg) },
+        { pkg, version -> Updater.rollbackSystemUpdate(activity.applicationContext, pkg, version) })
 
     private val policy = Policy(activity)
     private var uninstallPending = false
@@ -89,7 +94,7 @@ class AppActions(
         if (openIntent(e.packageName) != null) {
             out += Row("Open", onClick = { open(e.packageName) })
         }
-        val rollbackVersion = SystemUpdate.rollbackVersion(activity, e.packageName)
+        val rollbackVersion = rollbackEligible(e.packageName)
         if (rollbackVersion != null) {
             out += Row("Uninstall updates", "Restore the ROM version", onClick = {
                 val target = if (e.packageName == "com.android.phone") "TeleService" else "WebView"
@@ -193,11 +198,12 @@ class AppActions(
         if (uninstallPending || !screenOpen() || InstallWork.status(e.packageName) != null) return
         uninstallPending = true
         val busy = BusyDialog(activity, "Restoring ROM version…").also { it.show() }
-        Bg.run(activity, { Updater.rollbackSystemUpdate(activity.applicationContext, e.packageName, version) }) { res ->
+        Bg.run(activity, { performRollback(e.packageName, version) }) { res ->
             uninstallPending = false
             busy.dismiss()
             if (res.getOrNull()?.restart == true) {
-                showSystemNotice(activity)
+                SystemUpdate.takeNotice(activity.applicationContext)
+                askRestart(activity, "ROM version restored. Restart to finish.")
                 refresh()
             } else finish(res, "ROM version restored")
         }

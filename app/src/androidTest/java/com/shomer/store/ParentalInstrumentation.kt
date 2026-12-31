@@ -2,6 +2,10 @@ package com.shomer.store
 
 import android.app.Activity
 import android.app.Instrumentation
+import android.content.pm.ApplicationInfo
+import android.view.KeyEvent
+import com.shomer.store.core.SystemUpdate
+import com.shomer.store.core.Installer
 import android.content.ContentValues
 import android.content.Intent
 import com.shomer.store.core.Entry
@@ -57,6 +61,7 @@ class ParentalInstrumentation : Instrumentation() {
                 // Prove the intent resolves only to our own synthetic activity.
                 if (!upgraded) check(actions.openIntent(dummy)?.component?.packageName == dummy)
             }
+            if (!upgraded) verifyRollbackDialog(screen)
             if (upgraded) {
                 verifyOpen(false)
                 val lock = ParentalLock.get(ctx)
@@ -124,5 +129,68 @@ class ParentalInstrumentation : Instrumentation() {
             result.putString("stream", "FAIL parental provider: " + t.javaClass.simpleName + " " + t.message)
             finish(Activity.RESULT_CANCELED, result)
         }
+    }
+
+    /** Native Store row/dialog test with synthetic installed-system flags and controlled
+     * platform outcomes. Never submits an uninstall or a restart on the emulator.
+     */
+    private fun verifyRollbackDialog(screen: MainActivity) {
+        val fixtureFlags = ApplicationInfo.FLAG_INSTALLED or ApplicationInfo.FLAG_SYSTEM
+        var flags = fixtureFlags
+        var calls = 0
+        var succeeds = false
+        lateinit var actions: AppActions
+        lateinit var fixture: Entry
+        runOnMainSync {
+            fixture = Entry("com.android.phone", "TeleService fixture",
+                screen.getDrawable(android.R.drawable.sym_def_app_icon)!!, "2", true, null, null)
+            actions = AppActions(screen, {},
+                { pkg -> if (SystemUpdate.rollbackTarget(pkg, flags)) 2L else null },
+                { pkg, version ->
+                    check(pkg == fixture.packageName && version == 2L)
+                    calls++
+                    Installer.Outcome(succeeds, if (succeeds) "ROM version restored" else "Fixture refused",
+                        restart = succeeds)
+                })
+            // Installed system base, no catalog release: no action until an update exists.
+            check(actions.rows(fixture).none { it.title == "Uninstall updates" })
+            flags = flags or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
+            check(actions.rows(fixture).none { it.title == "Uninstall" })
+        }
+        fun open() {
+            runOnMainSync { actions.rows(fixture).single { it.title == "Uninstall updates" }.onClick!!.invoke() }
+            waitForIdleSync()
+        }
+        fun key(code: Int) { sendKeyDownUpSync(code); waitForIdleSync() }
+        fun contains(needle: String): Boolean {
+            fun find(node: android.view.accessibility.AccessibilityNodeInfo?): Boolean {
+                if (node == null) return false
+                if (node.text?.toString()?.contains(needle) == true) return true
+                return (0 until node.childCount).any { find(node.getChild(it)) }
+            }
+            repeat(30) {
+                if (find(uiAutomation.rootInActiveWindow)) return true
+                Thread.sleep(150)
+            }
+            return false
+        }
+        open()
+        check(contains("App data may be lost"))
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        check(calls == 0) // Default focus Cancel.
+        open()
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        check(contains("Fixture refused"))
+        check(calls == 1)
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        succeeds = true
+        open()
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        check(contains("ROM version restored"))
+        check(contains("Restart now"))
+        check(calls == 2)
+        key(KeyEvent.KEYCODE_BACK) // Never reboot the fixture.
     }
 }
