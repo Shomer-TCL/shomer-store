@@ -25,11 +25,26 @@ import org.json.JSONArray
 class ParentalInstrumentation : Instrumentation() {
     /** "-e upgraded 1": Store 0.1.4's own check ran before the update and left its password, list and number. */
     private var upgraded = false
-    override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); upgraded = arguments?.getString("upgraded") == "1"; start() }
+    private var rollbackOnly = false
+    override fun onCreate(arguments: Bundle?) {
+        super.onCreate(arguments)
+        upgraded = arguments?.getString("upgraded") == "1"
+        rollbackOnly = arguments?.getString("rollbackOnly") == "1"
+        start()
+    }
     override fun onStart() {
         val result = Bundle()
         try {
             val ctx = targetContext
+            if (rollbackOnly) {
+                check(context.packageName == "com.shomer.store.test")
+                val screen = startActivitySync(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+                verifyRollbackDialog(screen)
+                runOnMainSync { screen.finish() }
+                result.putString("stream", "PASS rollback native: base hidden, no release needed, update-only row, default Cancel, controlled failure, controlled success and restart prompt. No system package touched.\n")
+                finish(Activity.RESULT_OK, result)
+                return
+            }
             val uri = Parental.STATE
             val resolver = ctx.contentResolver
             // The only launch fixture belongs to this ephemeral same-signed instrumentation APK.

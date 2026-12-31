@@ -7,6 +7,8 @@ fun prop(name: String): String = (project.findProperty(name) as String?)?.trim()
 android {
     namespace = "com.shomer.store"
     compileSdk = 36
+    // The isolated artifact QA workflow instruments the same release APK retained for signing.
+    if (prop("STORE_RELEASE_NATIVE_TEST") == "true") testBuildType = "release"
 
     defaultConfig {
         applicationId = "com.shomer.store"

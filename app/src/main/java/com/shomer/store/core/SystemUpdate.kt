@@ -96,7 +96,9 @@ internal object SystemUpdate {
         val pi = Verifier.installedInfo(c, pkg) ?: return null
         if (!rollbackTarget(pkg, pi.applicationInfo?.flags ?: 0) ||
             !Policy(c).isDeviceOwner || !Updater.manualInstallsAllowed(c) ||
-            waiting(c, pkg) != null || Parental.isBlocked(c, pkg) ||
+            waiting(c, pkg) != null ||
+            c.packageManager.packageInstaller.mySessions.any { it.appPackageName == pkg } ||
+            Parental.isBlocked(c, pkg) ||
             !Verifier.installedAllowed(c, pkg)) return null
         pi.longVersionCode
     }.getOrNull()
