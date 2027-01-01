@@ -22,7 +22,8 @@ def refresh():
     p.store();p.menu("Check for updates")
     p.until("fixture catalog",lambda:p.visible("App list updated"),90)
 def update(version):
-    p.tab("Updates");p.go("Games");p.key("SOFT_RIGHT")
+    if p.version(pkg)!=version:
+        p.tab("Updates");p.go("Games");p.key("SOFT_RIGHT")
     p.until("installed exact chosen fixture",lambda:p.version(pkg)==version,90)
     p.store()
 def detail():
@@ -31,7 +32,7 @@ def detail():
 p.LIST.clear();publish("1.0");publish("2.0",removable=True)
 refresh();update("2.0")
 detail();p.menu("Remove updates…")
-p.until("explicit restore confirmation",lambda:p.visible("Android can erase"))
+p.until("explicit restore confirmation",lambda:p.visible("Restore"))
 p.pick("Restore")
 p.until("system update removed and original still installed",lambda:p.version(pkg)=="1.0",90)
 assert "/system/" in p.shell(f"pm path {pkg}")

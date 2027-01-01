@@ -11,6 +11,7 @@ import com.shomer.store.core.InstallWork
 import com.shomer.store.core.Parental
 import com.shomer.store.core.Policy
 import com.shomer.store.core.Release
+import com.shomer.store.core.ReleaseNotes
 import com.shomer.store.core.Updater
 import com.shomer.store.core.Verifier
 import com.shomer.store.PermissionsActivity

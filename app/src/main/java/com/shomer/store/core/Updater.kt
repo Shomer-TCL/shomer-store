@@ -123,13 +123,12 @@ object Updater {
                                 val live = confirmCatalog(context, release, checked)
                                 val rechecked = Verifier.check(context, apk, release.packageName, release.sha256, sha)
                                 if ((required || !manualInstallsAllowed(context)) &&
-                                    (live.latest.tag != release.tag || !InstallAdmission.requiredLatest(state(context, live), live.latest)))
-                                    return@serialized noLongerRequired()
-                                if (!manualInstallsAllowed(context) &&
-                                    (live.latest.tag != release.tag || !InstallAdmission.requiredLatest(state(context,live),live.latest)))
-                                    return@serialized noLongerRequired()
-                                InstallWork.change(ticket, InstallWork.Phase.INSTALLING)
-                                installThenBlock(context, apk, rechecked, required)
+                                    (live.latest.tag != release.tag || !InstallAdmission.requiredLatest(state(context, live), live.latest))) {
+                                    noLongerRequired()
+                                } else {
+                                    InstallWork.change(ticket, InstallWork.Phase.INSTALLING)
+                                    installThenBlock(context, apk, rechecked, required)
+                                }
                             }
                         }
                     }
