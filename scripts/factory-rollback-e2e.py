@@ -43,7 +43,7 @@ assert p.version(pkg)=="2.0"
 p.pick("OK")
 asset["digest"]=correct
 refresh();detail();p.menu("Remove updates…")
-p.until("explicit restore confirmation",lambda:p.visible("Restore"))
+p.until("explicit restore confirmation",lambda:p.visible("App data may be erased") and p.visible("Restore") and p.visible("Cancel"))
 p.pick("Restore")
 p.until("system update removed and original still installed",lambda:p.version(pkg)=="1.0",90)
 assert "/system/" in p.shell(f"pm path {pkg}")

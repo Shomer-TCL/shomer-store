@@ -94,12 +94,15 @@ class AppActions(
         if (e.system) {
             val choice = com.shomer.store.core.FactoryRollback.option(activity,e.packageName,e.releases)
             if (choice != null) out += Row("Remove updates…", "Restore ${choice.factoryName}", onClick = {
-                ListDialog.confirm(activity, "Restore ${e.label} ${choice.factoryName}? Android can erase this app's data. Only the installed update is removed; the built-in app remains. A restart is required.", "Restore") {
-                    val busy = BusyDialog(activity,"Restoring built-in version…").also { it.show() }
-                    Bg.run(activity,{ com.shomer.store.core.FactoryRollback.remove(activity.applicationContext,choice) }) { result ->
-                        busy.dismiss(); finish(result,"${e.label} restored")
-                    }
-                }
+                ListDialog(activity, "App data may be erased. A restart is required.", listOf(
+                    Row("Cancel", onClick = {}),
+                    Row("Restore", "Built-in ${choice.factoryName}", onClick = {
+                        val busy = BusyDialog(activity,"Restoring built-in version…").also { it.show() }
+                        Bg.run(activity,{ com.shomer.store.core.FactoryRollback.remove(activity.applicationContext,choice) }) { result ->
+                            busy.dismiss(); finish(result,"${e.label} restored")
+                        }
+                    })
+                )).show()
             }) else com.shomer.store.core.FactoryRollback.unavailableReason(activity,e.packageName,e.releases)?.let {
                 out += Row("Can't remove updates",it,kind = Row.Kind.TEXT)
             }
