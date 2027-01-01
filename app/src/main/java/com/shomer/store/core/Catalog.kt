@@ -22,6 +22,7 @@ class Entry(
     val system: Boolean,
     val releases: AppReleases?,
     val state: Updater.State?,
+    val storeUpdateHidden: Boolean = false,
 ) {
     val installed: Boolean get() = installedVersion != null
     val hasUpdate: Boolean get() = state?.hasUpdate == true

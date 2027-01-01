@@ -13,6 +13,7 @@ import com.shomer.store.core.ParentalState
 import com.shomer.store.core.Policy
 import com.shomer.store.core.Updater
 import com.shomer.store.core.StoreTabs
+import com.shomer.store.core.StoreVisibility
 import com.shomer.store.core.StoreTabs.UPDATES
 import com.shomer.store.core.StoreTabs.INSTALLED
 import com.shomer.store.core.StoreTabs.NEW
@@ -152,7 +153,7 @@ class MainActivity : ListScreen() {
             }
             val followUp = pendingReload
             pendingReload = null
-            tab = StoreTabs.initial(tab, Parental.isOn(this), untouched, entries.orEmpty().any { it.hasUpdate })
+            tab = StoreTabs.initial(tab, Parental.isOn(this), untouched, inTab(UPDATES).any { it.hasUpdate })
             drawHeader()
             drawList()
             if (followUp != null) reload(followUp)
@@ -176,10 +177,10 @@ class MainActivity : ListScreen() {
 
     private fun inTab(which: Int, parental: ParentalState = Parental.state(this)): List<Entry> {
         if (which !in StoreTabs.visible(parental.on)) return emptyList()
-        return entries.orEmpty().filter {
+        return entries.orEmpty().mapNotNull { StoreVisibility.display(this,it) }.filter {
             // A previous background build may predate a parental change.
             !parental.isBlocked(it.packageName) && when (which) {
-                UPDATES -> it.hasUpdate || it.state?.waiting != null
+                UPDATES -> !it.storeUpdateHidden && (it.hasUpdate || it.state?.waiting != null)
                 INSTALLED -> it.installed
                 NEW -> !it.installed
                 else -> false
@@ -347,9 +348,26 @@ class MainActivity : ListScreen() {
             showSystem = !showSystem
             reload(Reload.LOCAL)
         })
+        if (!Parental.isOn(this)) rows += Row("Hidden apps and updates", onClick = ::hiddenApps)
         rows += Row("Theme", Look.choice(this).label, onClick = ::chooseTheme)
         rows += Row("About", onClick = { about() })
         ListDialog(this, "Menu", rows).show()
+    }
+
+    private fun hiddenApps() {
+        if (Parental.isOn(this)) return
+        val records = StoreVisibility.records(this).filter { !Parental.isBlocked(this,it.pkg) }
+        val rows = records.map { record ->
+            Row(entries.orEmpty().firstOrNull { it.packageName == record.pkg }?.label ?: record.pkg, record.setting, onClick = {
+                if (!Parental.isOn(this) && !Parental.isBlocked(this,record.pkg)) {
+                    StoreVisibility.show(this,record)
+                    drawHeader()
+                    drawList()
+                    toastShort("Shown again")
+                }
+            })
+        }
+        ListDialog(this,"Unhide apps or updates",rows.ifEmpty { listOf(Row("Nothing hidden",kind = Row.Kind.NOTICE)) }).show()
     }
 
     private fun chooseTheme() {

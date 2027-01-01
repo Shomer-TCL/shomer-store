@@ -26,6 +26,9 @@ case "${STORE_QA_GROUP:?Missing native QA group}" in
   factory-rollback)
     python3 scripts/factory-rollback-e2e.py
     ;;
+  visibility)
+    python3 scripts/visibility-e2e.py
+    ;;
   production-smoke)
     python3 scripts/production-smoke-e2e.py
     ;;

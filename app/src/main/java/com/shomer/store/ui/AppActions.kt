@@ -13,6 +13,7 @@ import com.shomer.store.core.Policy
 import com.shomer.store.core.Release
 import com.shomer.store.core.ReleaseNotes
 import com.shomer.store.core.Updater
+import com.shomer.store.core.StoreVisibility
 import com.shomer.store.core.Verifier
 import com.shomer.store.PermissionsActivity
 
@@ -86,6 +87,29 @@ class AppActions(
             }
         }
         e.state?.waiting?.let { out += Row("Restart now…", "$it is ready to go in", onClick = { askRestart(activity) }) }
+        if (!Parental.isOn(activity) && !Parental.isBlocked(activity,e.packageName)) {
+            if (!e.installed && rel != null) out += Row("Hide", onClick = {
+                if (!Parental.isOn(activity) && InstallWork.status(e.packageName) == null) {
+                    StoreVisibility.hideNew(activity,e.packageName); refresh()
+                }
+            })
+            if (e.installed && e.hasUpdate && e.state?.forced != true) {
+                val newest = e.state!!.newer.first()
+                out += Row("Hide this update", "Until a newer version is released", onClick = {
+                    if (!Parental.isOn(activity) && InstallWork.status(e.packageName) == null) {
+                        StoreVisibility.hideUpdate(activity,e.packageName,newest); refresh()
+                    }
+                })
+                out += Row("Hide future updates", "Required updates still install", onClick = {
+                    if (!Parental.isOn(activity) && InstallWork.status(e.packageName) == null) {
+                        StoreVisibility.hideFuture(activity,e.packageName); refresh()
+                    }
+                })
+            }
+            if (e.storeUpdateHidden) out += Row("Show updates", onClick = {
+                if (!Parental.isOn(activity)) { StoreVisibility.showUpdates(activity,e.packageName); refresh() }
+            })
+        }
         if (!e.installed) return out
 
         if (openIntent(e.packageName) != null) {
@@ -183,7 +207,9 @@ class AppActions(
 
     private fun start(plan: List<InstallWork.Request>, batch: Boolean = false) {
         if (!screenOpen()) return
-        when (InstallWork.start(activity.applicationContext, plan, batch)) {
+        val visible = plan.filterNot { StoreVisibility.manualHidden(activity,it.release.packageName) }
+        if (visible.isEmpty()) { activity.toastShort("App or update is hidden"); refresh(); return }
+        when (InstallWork.start(activity.applicationContext, visible, batch)) {
             InstallWork.Start.STARTED, InstallWork.Start.ALREADY_RUNNING -> Unit
             InstallWork.Start.BUSY -> activity.toastShort("Install queue unavailable or full")
         }

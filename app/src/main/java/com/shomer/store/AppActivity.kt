@@ -15,6 +15,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import com.shomer.store.core.Catalog
+import com.shomer.store.core.StoreVisibility
 import com.shomer.store.core.Config
 import com.shomer.store.core.Entry
 import com.shomer.store.core.InstallWork
@@ -118,7 +119,7 @@ class AppActivity : ListScreen() {
         val generation = ++loadGeneration
         Bg.run(this, {
             Catalog.initialize(applicationContext)
-            if (Parental.isBlocked(this, pkg)) null else Catalog.entry(this, pkg)?.let { it to info(it) }
+            if (Parental.isBlocked(this, pkg)) null else Catalog.entry(this, pkg)?.let { StoreVisibility.display(this,it) }?.let { it to info(it) }
         }) { res ->
             if (generation != loadGeneration) return@run
             when (val details = classifyAppDetail(res)) {
@@ -229,7 +230,7 @@ class AppActivity : ListScreen() {
         val rows = mutableListOf<Row>()
         e.releases?.let { r ->
             val changes = ReleaseNotes.parse(r.latest.body).changes
-            if (changes.isNotEmpty()) rows += reading("What's new in ${r.latest.versionName}", changes)
+            if (!e.storeUpdateHidden && changes.isNotEmpty()) rows += reading("What's new in ${r.latest.versionName}", changes)
             val about = r.releases.firstNotNullOfOrNull { ReleaseNotes.parse(it.body).about.ifEmpty { null } }
             if (about != null) rows += reading("About", listOf(about))
         }
