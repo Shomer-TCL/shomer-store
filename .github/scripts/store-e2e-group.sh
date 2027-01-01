@@ -23,6 +23,12 @@ case "${STORE_QA_GROUP:?Missing native QA group}" in
   self-update)
     python3 scripts/self-update-e2e.py
     ;;
+  factory-rollback)
+    python3 scripts/factory-rollback-e2e.py
+    ;;
+  production-smoke)
+    python3 scripts/production-smoke-e2e.py
+    ;;
   short)
     python3 scripts/parental-e2e.py link
     ;;

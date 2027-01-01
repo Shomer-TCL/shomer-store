@@ -18,6 +18,7 @@ import java.security.spec.X509EncodedKeySpec
 object Releases {
 
     private val FORCE = Regex("(?i)\\[force]")
+    private val REMOVABLE = Regex("(?i)\\[removable]")
 
     fun fetch(fresh: Boolean = false): List<AppReleases> {
         val all = if (Config.useIndex) fromIndex(fresh) else fromGitHub(fresh)
@@ -31,7 +32,7 @@ object Releases {
             }
             .sortedBy { it.displayName.lowercase() }
 
-    private fun compareReleases(a: Release, b: Release): Int {
+    internal fun compareReleases(a: Release, b: Release): Int {
         if (a.versionCode != null && b.versionCode != null) return a.versionCode.compareTo(b.versionCode)
         return Versions.compare(a.versionName, b.versionName)
     }
@@ -77,6 +78,7 @@ object Releases {
                     tag = tag,
                     title = title,
                     body = if (r.isNull("body")) "" else r.optString("body"),
+                    removable = REMOVABLE.containsMatchIn(title),
                 )
             }
             if (arr.length() < 100) break
@@ -113,6 +115,8 @@ object Releases {
                 size = a.optLong("size"),
                 tag = tag,
                 title = a.optString("title").ifEmpty { tag },
+                body = a.optString("body"),
+                removable = a.optBoolean("removable", false),
             )
         }
         return out

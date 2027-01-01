@@ -17,6 +17,25 @@ object Updater {
     // An AppActivity can be left/reopened while the job keeps running. Share admission
     // across those screens and with the required-update worker for the same package.
     private val turns = InstallTurns(BuildConfig.APPLICATION_ID)
+    private val commitLock = java.util.concurrent.locks.ReentrantLock(true)
+    internal fun <T> serialized(operation: () -> T): T {
+        commitLock.lock()
+        try { return operation() } finally { commitLock.unlock() }
+    }
+
+    private fun confirmCatalog(context: Context, release: Release, checked: Verifier.Checked? = null): AppReleases {
+        val all = Releases.fetch(fresh = true)
+        VersionPolicy.remember(context, all)
+        val apps = all.firstOrNull { it.packageName == release.packageName } ?: throw Verifier.Rejected("This release is no longer available")
+        val live = apps.releases.singleOrNull { it.tag == release.tag } ?: throw Verifier.Rejected("This version is no longer available")
+        if (live.apkUrl != release.apkUrl || live.sha256 != release.sha256 || live.versionName != release.versionName ||
+            live.versionCode != release.versionCode || live.size != release.size || !VersionPolicy.allowed(apps, live) ||
+            !VersionPolicy.meetsRemembered(context, live.packageName, live.versionName) || live !in state(context, apps).newer)
+            throw Verifier.Rejected("This version is no longer eligible. Refresh the Store.")
+        if (checked != null && (checked.versionName != live.versionName || (live.versionCode != null && checked.versionCode != live.versionCode)))
+            throw Verifier.Rejected("The APK version does not match its release")
+        return apps
+    }
 
     data class State(
         val apps: AppReleases,
@@ -30,22 +49,21 @@ object Updater {
     ) {
         val installed: Boolean get() = installedVersionName != null
         val hasUpdate: Boolean get() = installed && newer.isNotEmpty()
-        val forced: Boolean get() = hasUpdate && !held && newer.any { it.force }
+        val forced: Boolean get() = installed && hasUpdate && !held && newer.any { it.force }
     }
 
     fun state(context: Context, apps: AppReleases): State {
-        val pi = Verifier.installedInfo(context, apps.packageName) ?: return State(apps, null, null, emptyList())
-        return state(apps, pi.versionName ?: "", pi.longVersionCode,
+        val pi = Verifier.installedInfo(context, apps.packageName) ?: return State(apps, null, null, VersionPolicy.eligible(apps, null, null).filter { VersionPolicy.meetsRemembered(context, it.packageName, it.versionName) })
+        val s = state(apps, pi.versionName ?: "", pi.longVersionCode,
             SystemUpdate.waiting(context, apps.packageName), SystemUpdate.held(context, apps.packageName))
+        return s.copy(newer = s.newer.filter { VersionPolicy.meetsRemembered(context, it.packageName, it.versionName) })
     }
 
     internal fun state(apps: AppReleases, name: String, code: Long, waiting: SystemUpdate.Waiting?, held: SystemUpdate.Held?): State {
         val overCode = maxOf(code, waiting?.to ?: 0)
         val overName = if (waiting != null && waiting.to > code) waiting.name else name
         val isHeld = held?.matches(apps.latest) == true
-        val newer = if (isHeld && held?.hide == true) emptyList() else apps.releases.filter { r ->
-            if (r.versionCode != null) r.versionCode > overCode else Versions.compare(r.versionName, overName) > 0
-        }
+        val newer = if (isHeld && held?.hide == true) emptyList() else VersionPolicy.eligible(apps, overName, overCode)
         return State(apps, name, code, newer, waiting?.name, isHeld)
     }
 
@@ -90,6 +108,7 @@ object Updater {
         InstallAdmission.ifAllowed(allowed, onDenied) {
             withInstallAdmission(release.packageName, release.size) { ticket ->
                 InstallAdmission.ifAllowed(allowed, onDenied) {
+                    confirmCatalog(context, release)
                     withStagedApk(File(context.cacheDir, "dl")) { apk ->
                         val sha = Http.download(release.apkUrl, apk) { n ->
                             InstallWork.change(ticket, InstallWork.Phase.DOWNLOADING, n)
@@ -98,9 +117,20 @@ object Updater {
                         InstallWork.change(ticket, InstallWork.Phase.CHECKING)
                         val checked = Verifier.check(context, apk, release.packageName, release.sha256, sha)
                         // Admission boundary: an already admitted PackageInstaller session is not canceled.
-                        InstallAdmission.ifAllowed(allowed, onDenied) {
-                            InstallWork.change(ticket, InstallWork.Phase.INSTALLING)
-                            installThenBlock(context, apk, checked, required)
+                        InstallWork.change(ticket, InstallWork.Phase.QUEUED)
+                        serialized {
+                            InstallAdmission.ifAllowed(allowed, onDenied) {
+                                val live = confirmCatalog(context, release, checked)
+                                val rechecked = Verifier.check(context, apk, release.packageName, release.sha256, sha)
+                                if ((required || !manualInstallsAllowed(context)) &&
+                                    (live.latest.tag != release.tag || !InstallAdmission.requiredLatest(state(context, live), live.latest)))
+                                    return@serialized noLongerRequired()
+                                if (!manualInstallsAllowed(context) &&
+                                    (live.latest.tag != release.tag || !InstallAdmission.requiredLatest(state(context,live),live.latest)))
+                                    return@serialized noLongerRequired()
+                                InstallWork.change(ticket, InstallWork.Phase.INSTALLING)
+                                installThenBlock(context, apk, rechecked, required)
+                            }
                         }
                     }
                 }
@@ -130,8 +160,23 @@ object Updater {
                 val checked = Verifier.check(context, apk)
                 withInstallAdmission(checked.packageName) { ticket ->
                     InstallAdmission.ifAllowed(allowed, { denied() }) {
-                        InstallWork.change(ticket, InstallWork.Phase.INSTALLING)
-                        installThenBlock(context, apk, checked, required = false)
+                        InstallWork.change(ticket, InstallWork.Phase.QUEUED)
+                        serialized {
+                            if (!manualInstallsAllowed(context)) denied()
+                            val verified = Verifier.check(context, apk)
+                            Catalog.initialize(context)
+                            if (Catalog.releases.any { it.packageName == verified.packageName }) {
+                                val live = Releases.fetch(fresh = true)
+                                VersionPolicy.remember(context,live)
+                            }
+                            if (!VersionPolicy.meetsRemembered(context, verified.packageName, verified.versionName))
+                                throw Verifier.Rejected("This version is below a required update")
+                            val queued = SystemUpdate.waiting(context, verified.packageName)
+                            if (queued != null && queued.to >= verified.versionCode)
+                                throw Verifier.Rejected("A newer update is waiting for restart")
+                            InstallWork.change(ticket, InstallWork.Phase.INSTALLING)
+                            installThenBlock(context, apk, verified, required = false)
+                        }
                     }
                 }
             }
@@ -139,7 +184,15 @@ object Updater {
     }
 
     private fun withInstallAdmission(packageName: String, total: Long = 0, install: (InstallWork.Ticket) -> Installer.Outcome): Installer.Outcome {
-        turns.take(packageName)?.let { return Installer.Outcome(false, it) }
+        // Self replacement terminates the process. Other operations either finish before it
+        // or resume from the saved request journal after the replacement.
+        val until = System.nanoTime() + java.util.concurrent.TimeUnit.MINUTES.toNanos(10)
+        while (true) {
+            val reason = turns.take(packageName) ?: break
+            if (reason == "An install is already in progress" || System.nanoTime() >= until)
+                return Installer.Outcome(false,reason)
+            Thread.sleep(100)
+        }
         try {
             val ticket = InstallWork.begin(packageName, total)
             return try { install(ticket) } finally { InstallWork.end(ticket) }
@@ -151,6 +204,7 @@ object Updater {
     /** Background run: fetch releases and apply forced updates silently. Returns a short summary. */
     fun runForced(context: Context, shouldStop: () -> Boolean = { false }): String {
         val all = Releases.fetch()
+        VersionPolicy.remember(context, all)
         val summary = RequiredUpdateSummary()
         // The store last, so its own restart doesn't cut other updates short. System apps are only prepared here.
         val ordered = all.sortedBy { turn(context, it.packageName) }

@@ -67,6 +67,7 @@ object Catalog {
         lastAttempt = System.currentTimeMillis()
         return try {
             val all = Releases.fetch(fresh = true)
+            VersionPolicy.remember(context, all)
             val at = System.currentTimeMillis()
             snapshot = Snapshot(all, at)
             releasesError = null

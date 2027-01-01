@@ -12,11 +12,12 @@ data class Release(
     val tag: String,
     val title: String,
     val body: String = "",
+    val removable: Boolean = false,
 )
 
 /** All releases of one package, newest first. */
 data class AppReleases(val packageName: String, val releases: List<Release>) {
     val latest: Release get() = releases.first()
-    val displayName: String get() = latest.title.replace(Regex("(?i)\\[force]"), "").trim()
+    val displayName: String get() = latest.title.replace(Regex("(?i)\\[(?:force|removable)]"), "").trim()
         .ifEmpty { packageName }
 }

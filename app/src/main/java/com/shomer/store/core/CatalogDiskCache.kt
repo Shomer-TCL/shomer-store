@@ -42,7 +42,7 @@ internal object CatalogDiskCache {
                 val tag = item.getString("tag")
                 val (pkg, ver) = Releases.parseTag(tag) ?: error("Invalid cached tag")
                 Release(pkg, ver, null, item.getBoolean("force"), item.getString("apkUrl"),
-                    null, item.getLong("size"), tag, item.getString("title"), item.getString("body"))
+                    null, item.getLong("size"), tag, item.getString("title"), item.getString("body"), item.optBoolean("removable", false))
             }
             require(records.map { it.tag }.distinct().size == records.size)
             Saved(Releases.group(records), at)
@@ -54,7 +54,7 @@ internal object CatalogDiskCache {
         val list = JSONArray()
         snapshot.releases.flatMap { it.releases }.forEach { r ->
             list.put(JSONObject().put("tag", r.tag).put("force", r.force).put("apkUrl", r.apkUrl)
-                .put("size", r.size).put("title", r.title).put("body", r.body))
+                .put("size", r.size).put("title", r.title).put("body", r.body).put("removable", r.removable))
         }
         val bytes = JSONObject().put("format", 1).put("repo", Config.releasesRepo)
             .put("api", BuildConfig.API_BASE).put("at", snapshot.at).put("releases", list).toString().toByteArray(Charsets.UTF_8)

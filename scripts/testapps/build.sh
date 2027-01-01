@@ -37,6 +37,7 @@ X
 }
 app com.shomer.test.games Games 1.0 1
 app com.shomer.test.games Games 2.0 2
+app com.shomer.test.games Games 3.0 3
 app com.shomer.test.radio Radio 1.0 1
 app com.shomer.test.radio Radio 2.0 2
 app com.shomer.test.maps Maps 1.0 1

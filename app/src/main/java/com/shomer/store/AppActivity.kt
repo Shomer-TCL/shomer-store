@@ -169,6 +169,8 @@ class AppActivity : ListScreen() {
     private fun renderRows(e: Entry) {
         val rows = mutableListOf<Row>()
         if (!settling) actions.primary(e)?.let { rows += Row(it.label, kind = Row.Kind.BUTTON, onClick = it.run) }
+        if (!settling && InstallWork.status(e.packageName) == null && e.state?.newer.orEmpty().size > 1)
+            actions.rows(e).firstOrNull { it.title == "Choose version…" }?.let { rows += it }
         actions.whyOff(e)?.let { rows += Row(if (e.installed) "Update is off" else "Install is off", it, kind = Row.Kind.TEXT) }
         val at = focusedPosition()
         val all = rows + facts

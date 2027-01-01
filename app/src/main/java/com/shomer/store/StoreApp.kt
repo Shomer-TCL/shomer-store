@@ -22,6 +22,7 @@ class StoreApp : Application() {
         Config.heldBack = { Parental.heldBack(this) }
         SelfUpdate.onStart(this)
         SystemUpdate.onStart(this)
+        Thread { com.shomer.store.core.InstallWork.resume(this) }.start()
         // OwnerService keeps the process running, so this receiver sees every install as it happens.
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)

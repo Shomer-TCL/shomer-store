@@ -53,6 +53,11 @@ object Installer {
     /** Installs an APK that has already passed [Verifier.check]. */
     fun install(context: Context, apk: File, packageName: String): Outcome {
         val installer = context.packageManager.packageInstaller
+        val until = SystemClock.elapsedRealtime() + 5000
+        while (installer.mySessions.any { it.isCommitted }) {
+            if (SystemClock.elapsedRealtime() >= until) throw IllegalStateException("An earlier install is still finishing")
+            Thread.sleep(150)
+        }
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(packageName)
             setSize(apk.length())
@@ -103,6 +108,11 @@ object Installer {
     /** A complete session that is not started. Android asks for the install restriction only when it is made. */
     fun stage(context: Context, apk: File, packageName: String): Int {
         val installer = context.packageManager.packageInstaller
+        val until = SystemClock.elapsedRealtime() + 5000
+        while (installer.mySessions.any { it.isCommitted }) {
+            if (SystemClock.elapsedRealtime() >= until) throw IllegalStateException("An earlier install is still finishing")
+            Thread.sleep(150)
+        }
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(packageName)
             setSize(apk.length())
@@ -151,14 +161,19 @@ object Installer {
         if (installer.getSessionInfo(id) != null) runCatching { installer.abandonSession(id) }
     }
 
-    fun uninstall(context: Context, packageName: String): Outcome {
+    fun uninstall(context: Context, packageName: String): Outcome = uninstallInternal(context,packageName,null)
+    internal fun uninstallExact(context: Context, packageName: String, version: Long): Outcome =
+        uninstallInternal(context,packageName,version)
+    private fun uninstallInternal(context: Context, packageName: String, version: Long?): Outcome {
         val waiter = Waiter()
         var id: Int
         do {
             id = nextRemovalId.getAndUpdate { if (it == Int.MAX_VALUE) 0x40000000 else it + 1 }
         } while (waiters.putIfAbsent(id, waiter) != null)
         return try {
-            context.packageManager.packageInstaller.uninstall(packageName, resultSender(context, id))
+            val installer = context.packageManager.packageInstaller
+            if (version == null) installer.uninstall(packageName,resultSender(context,id))
+            else installer.uninstall(android.content.pm.VersionedPackage(packageName,version),resultSender(context,id))
             if (!waiter.latch.await(2, TimeUnit.MINUTES)) Outcome(false, "Uninstall timed out") else waiter.outcome
         } catch (e: Exception) {
             Outcome(false, e.message ?: e.javaClass.simpleName)

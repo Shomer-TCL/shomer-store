@@ -31,7 +31,7 @@ class AppActions(
 
     fun primary(e: Entry): Primary? {
         if (InstallWork.status(e.packageName) != null) return null
-        val latest = e.releases?.latest
+        val latest = e.state?.newer?.firstOrNull()
         return when {
             latest != null && (e.hasUpdate || !e.installed) && !installsOff(e) ->
                 Primary(if (e.installed) "Update" else "Install") { install(latest, e.label) }
@@ -68,13 +68,15 @@ class AppActions(
             out += Row(if (e.installed) "Update is off" else "Install is off", off)
         } else {
             if (!e.installed && rel != null) {
-                out += Row("Install ${rel.latest.versionName}", sizeLine(rel.latest), onClick = { install(rel.latest, e.label) })
+                val versions = e.state?.newer.orEmpty()
+                versions.firstOrNull()?.let { latest -> out += Row("Install ${latest.versionName}", sizeLine(latest), onClick = { install(latest, e.label) }) }
+                if (versions.size > 1) out += Row("Choose version…", "${versions.size} versions", onClick = { chooseVersion(versions, e.label, false) })
             }
             if (e.hasUpdate && rel != null) {
                 out += Row(
-                    "Update to ${rel.latest.versionName}",
-                    if (e.state!!.forced) "Required update" else sizeLine(rel.latest),
-                    onClick = { install(rel.latest, e.label) },
+                    "Update to ${e.state!!.newer.first().versionName}",
+                    if (e.state!!.forced) "Required update" else sizeLine(e.state.newer.first()),
+                    onClick = { install(e.state.newer.first(), e.label) },
                 )
                 val newer = e.state.newer
                 if (newer.size > 1 && !Parental.isOn(activity)) {
@@ -87,6 +89,19 @@ class AppActions(
 
         if (openIntent(e.packageName) != null) {
             out += Row("Open", onClick = { open(e.packageName) })
+        }
+        if (e.system) {
+            val choice = com.shomer.store.core.FactoryRollback.option(activity,e.packageName,e.releases)
+            if (choice != null) out += Row("Remove updates…", "Restore ${choice.factoryName}", onClick = {
+                ListDialog.confirm(activity, "Restore ${e.label} ${choice.factoryName}? Android can erase this app's data. Only the installed update is removed; the built-in app remains. A restart is required.", "Restore") {
+                    val busy = BusyDialog(activity,"Restoring built-in version…").also { it.show() }
+                    Bg.run(activity,{ com.shomer.store.core.FactoryRollback.remove(activity.applicationContext,choice) }) { result ->
+                        busy.dismiss(); finish(result,"${e.label} restored")
+                    }
+                }
+            }) else com.shomer.store.core.FactoryRollback.unavailableReason(activity,e.packageName,e.releases)?.let {
+                out += Row("Can't remove updates",it,kind = Row.Kind.TEXT)
+            }
         }
         if (!protected && !e.system) {
             out += Row("Uninstall", onClick = {
@@ -143,15 +158,19 @@ class AppActions(
     fun sizeLine(r: Release): String? =
         if (r.size > 0) Formatter.formatShortFileSize(activity, r.size) else null
 
-    private fun chooseVersion(newer: List<Release>, label: String) {
-        ListDialog(activity, "Update $label to", newer.map { r ->
-            Row(r.versionName, if (r.force) "Required" else sizeLine(r), onClick = { install(r, label) })
+    private fun chooseVersion(newer: List<Release>, label: String, installed: Boolean = true) {
+        ListDialog(activity, if (installed) "Update $label to" else "Install $label", newer.map { r ->
+            val changes = ReleaseNotes.parse(r.body).changes
+            Row(r.versionName, listOfNotNull(if (r.force) "Required" else sizeLine(r), changes.firstOrNull()).joinToString(" · "), onClick = {
+                ListDialog(activity, "$label ${r.versionName}", listOf(Row(if (installed) "Update" else "Install", sizeLine(r), onClick = { install(r, label) })) +
+                    changes.map { Row("", it, kind = Row.Kind.TEXT) }).show()
+            })
         }).show()
     }
 
     /** Update all is one process-owned queue; Back and reopening never stop or duplicate it. */
     fun installAll(all: List<Entry>) {
-        start(all.mapNotNull { e -> e.releases?.latest?.let { InstallWork.Request(it, e.label) } }, true)
+        start(all.mapNotNull { e -> e.state?.newer?.firstOrNull()?.let { InstallWork.Request(it, e.label) } }, true)
     }
 
     fun install(r: Release, label: String) {
@@ -162,7 +181,7 @@ class AppActions(
         if (!screenOpen()) return
         when (InstallWork.start(activity.applicationContext, plan, batch)) {
             InstallWork.Start.STARTED, InstallWork.Start.ALREADY_RUNNING -> Unit
-            InstallWork.Start.BUSY -> activity.toastShort("Another install is in progress")
+            InstallWork.Start.BUSY -> activity.toastShort("Install queue unavailable or full")
         }
     }
 

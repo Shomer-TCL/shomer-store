@@ -29,7 +29,7 @@ internal class InstallWatch(
 }
 
 internal fun InstallWork.Progress.line(activity: Activity): String = when (phase) {
-    InstallWork.Phase.QUEUED -> "Starting…"
+    InstallWork.Phase.QUEUED -> "Queued…"
     InstallWork.Phase.STARTING -> "Starting…"
     InstallWork.Phase.CHECKING -> "Checking…"
     InstallWork.Phase.INSTALLING -> "Installing…"

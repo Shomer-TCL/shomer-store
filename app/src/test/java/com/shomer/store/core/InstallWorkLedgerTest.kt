@@ -7,18 +7,19 @@ class InstallWorkLedgerTest {
     private fun request(pkg: String) = InstallWork.Request(
         Release(pkg, "2.0", null, false, "https://example.invalid/app.apk", null, 100, "$pkg-2.0", pkg), pkg)
 
-    @Test fun processManualQueueDeduplicatesAndRejectsAnotherManualOperation() {
+    @Test fun processManualQueueDeduplicatesAndAcceptsAnotherManualOperation() {
         val state = InstallWork.Ledger()
         val a = request("com.example.a")
         val b = request("com.example.b")
         assertEquals(InstallWork.Start.STARTED, state.reserve(listOf(a)))
         assertEquals(InstallWork.Start.ALREADY_RUNNING, state.reserve(listOf(a)))
-        assertEquals(InstallWork.Start.BUSY, state.reserve(listOf(b)))
+        assertEquals(InstallWork.Start.STARTED, state.reserve(listOf(b)))
         assertEquals(InstallWork.Phase.QUEUED, state.status(a.release.packageName)?.phase)
         assertFalse(state.hasAdmitted(a.release.packageName))
         state.itemDone(a.release.packageName)
         state.finish(null)
-        assertEquals(InstallWork.Start.STARTED, state.reserve(listOf(b)))
+        assertEquals(InstallWork.Start.ALREADY_RUNNING, state.reserve(listOf(b)))
+        state.itemDone(b.release.packageName); state.finish(null)
     }
 
     @Test fun admittedProgressSurvivesIndependentSnapshotsAndIgnoresOldTicket() {
@@ -65,6 +66,7 @@ class InstallWorkLedgerTest {
         assertNull(state.status(a.release.packageName))
         assertTrue(state.manualBusy())
         val notice = InstallWork.Notice.Batch(listOf("A"), true)
+        state.itemDone(b.release.packageName)
         state.finish(notice)
         assertTrue(state.snapshot().isEmpty())
         assertFalse(state.manualBusy())

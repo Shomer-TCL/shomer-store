@@ -189,6 +189,9 @@ jobs:
         if: ${{ !inputs.reuse_failed_catalog_run }}
         id: build
         run: bash .github/scripts/gradle-retry.sh --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest -PSTORE_API_BASE=http://10.0.2.2:8099
+      - name: Build and retain the production endpoint release once
+        if: ${{ !inputs.reuse_failed_catalog_run }}
+        run: bash .github/scripts/gradle-retry.sh --no-daemon :app:assembleRelease
       - name: Build the small test apps and fetch today's release list
         if: ${{ !inputs.reuse_failed_catalog_run }}
         env:
@@ -240,7 +243,9 @@ jobs:
           test -f testapps-out/agent.jar
           test -f testapps-out/releases.json
           jq -e 'type == "array" and length > 0' testapps-out/releases.json >/dev/null
-          files=("${debug[0]}" "${instrument[0]}")
+          release=(app/build/outputs/apk/release/*.apk)
+          (( ${#release[@]} == 1 ))
+          files=("${debug[0]}" "${instrument[0]}" "${release[0]}")
           while IFS= read -r -d '' file; do files+=("$file"); done < <(find testapps-out -type f -print0 | sort -z)
           if [[ "$SHORT" != true && "$OWN_APPS" != true ]]; then
             test -f store-0.1.4/store.apk
@@ -286,7 +291,7 @@ jobs:
       fail-fast: false
       max-parallel: 6
       matrix:
-        group: ${{ fromJSON(needs.build.outputs.retry_groups || inputs.short && '["short"]' || inputs.self_update && '["self-update"]' || inputs.own_apps && '["own-apps"]' || '["catalog","offline-upgrade","parental-owner","own-apps","self-update","install-progress"]') }}
+        group: ${{ fromJSON(needs.build.outputs.retry_groups || inputs.short && '["short"]' || inputs.self_update && '["self-update"]' || inputs.own_apps && '["own-apps"]' || '["catalog","offline-upgrade","parental-owner","own-apps","self-update","install-progress","factory-rollback","production-smoke"]') }}
     env:
       ANDROID_SERIAL: emulator-5554
       STORE_QA_GROUP: ${{ matrix.group }}
@@ -347,7 +352,7 @@ jobs:
           arch: x86_64
           target: default
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -wipe-data ${{ matrix.group == 'self-update' && '-writable-system' || '' }} -logcat *:V -logcat-output ${{ github.workspace }}/smoke-out/guest-logcat.txt
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -wipe-data ${{ (matrix.group == 'self-update' || matrix.group == 'factory-rollback') && '-writable-system' || '' }} -logcat *:V -logcat-output ${{ github.workspace }}/smoke-out/guest-logcat.txt
           script: bash .github/scripts/store-e2e-group.sh
       - name: Keep this group's pictures and diagnostics
         if: always()

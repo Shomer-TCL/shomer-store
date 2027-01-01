@@ -183,11 +183,28 @@ internal object SystemUpdate {
     }
 
     /** Null when the phone goes down now, or why not. */
-    fun restartNow(c: Context): String? {
+    fun restartNow(c: Context): String? = Updater.serialized {
+        restartChecked(c)
+    }
+
+    private fun restartChecked(c: Context): String? {
+        if (InstallWork.snapshot().isNotEmpty()) return "Wait for the queued installs to finish first."
         val policy = Policy(c)
         // Asked before anything is put in: Android refuses a restart during a call.
         if (!policy.isDeviceOwner) return "The Store may not restart this phone, so this can't go in."
         if (c.getSystemService(TelephonyManager::class.java)?.callState ?: 0 != TelephonyManager.CALL_STATE_IDLE) return "End the call first."
+        if (all(c).any { it.boot == 0 && it.error == null }) {
+            val live = try { Releases.fetch(fresh = true).also { VersionPolicy.remember(c,it) } }
+                catch (_: Exception) { return "Connect to check required updates before restarting." }
+            for (w in all(c).filter { it.boot == 0 && it.error == null }) {
+                val app = live.firstOrNull { it.packageName == w.pkg }
+                val release = app?.releases?.singleOrNull { it.versionName == w.name && (it.versionCode == null || it.versionCode == w.to) }
+                if (app == null || release == null || !VersionPolicy.allowed(app,release) || !VersionPolicy.meetsRemembered(c,w.pkg,w.name)) {
+                    remove(c,w)
+                    return "A prepared update is no longer eligible. Check for updates again."
+                }
+            }
+        }
         putIn(c, SystemClock.elapsedRealtime() + TimeUnit.MINUTES.toMillis(4))
         val (failed, rest) = all(c).partition { it.error != null }
         if (failed.isNotEmpty() && rest.isEmpty()) {
