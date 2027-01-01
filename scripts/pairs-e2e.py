@@ -106,7 +106,27 @@ def with_this_store():
     p.switch(False)
     everything_back()
     own.messages_there("off")
-    need("Messages" in q.drawer(), f"off: Home {OLD_HOME} shows Messages")
+    # Exact old Home 0.1.6 AppRules.DOCK and Arrange.pages intentionally keep the trio
+    # Phone/Messages/Contacts on Home, not duplicated in Apps pages. Test the actual location
+    # and real keypad launch; the prior drawer-only assertion was impossible for a pinned app.
+    q.home()
+    until("restored Messages on the old Home dock",
+          lambda: any(re.match(r"Messages(,|$)", t) for t in q.seen(LAUNCHER)), 90)
+    shot("messages-back-dock")
+    p.ok(f"off: Home {OLD_HOME} restores Messages on its dock")
+    q.focus("Messages")
+    key("DPAD_CENTER")
+    until("old Home dock opens restored Messages",
+          lambda: own.MESSAGES + "/" in own.in_front() and
+          any(n.get("resource-id", "").endswith("/convoList") for n in p.ui().iter("node")), 40)
+    p.ok("off: actual old Home D-pad dock action opens Messages")
+    q.home()
+    key("ENVELOPE")
+    until("old Home Envelope key opens restored Messages",
+          lambda: own.MESSAGES + "/" in own.in_front() and
+          any(n.get("resource-id", "").endswith("/convoList") for n in p.ui().iter("node")), 40)
+    p.ok("off: old Home Messages key opens Messages again")
+    need("Messages" not in q.drawer(), f"off: Home {OLD_HOME} correctly keeps dock-only Messages out of Apps pages")
     shot("messages-back")
 
 
