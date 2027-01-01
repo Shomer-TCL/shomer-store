@@ -57,6 +57,10 @@ def main():
     p.publish(p.GAMES,"Games","3.0")
     refresh(); p.tab("Updates")
     p.until("newer version revealed",lambda:p.badge("Games")=="Update",60)
+    # Once a fresh catalog reveals the next version, the old one-time preference
+    # must be cleared durably: no stale entry in hidden management, even if that
+    # next release temporarily disappears later.
+    p.need('update:'+p.GAMES not in p.shell(f"cat /data/data/{p.STORE}/shared_prefs/store_visibility.xml"),"one-time hide cleared durably")
     app("Updates","Games","Hide future updates")
     # Mark the existing release as required; do not duplicate a tag.
     next(r for r in p.LIST if r["tag_name"]==p.GAMES+"-3.0")["name"]="Games [force]"

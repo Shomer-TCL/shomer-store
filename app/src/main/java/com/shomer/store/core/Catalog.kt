@@ -71,6 +71,8 @@ object Catalog {
             VersionPolicy.remember(context, all)
             val at = System.currentTimeMillis()
             snapshot = Snapshot(all, at)
+            // Only authoritative successful refreshes expire version-specific hides.
+            runCatching { StoreVisibility.reconcileFresh(context, all) }
             releasesError = null
             // Cache I/O is best-effort; successful network data remains live if disk is full.
             runCatching { CatalogDiskCache.write(context, CatalogDiskCache.Saved(all, at)) }

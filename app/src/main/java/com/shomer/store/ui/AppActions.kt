@@ -93,9 +93,9 @@ class AppActions(
                     StoreVisibility.hideNew(activity,e.packageName); refresh()
                 }
             })
-            if (e.installed && e.hasUpdate && e.state?.forced != true) {
+            if (e.installed && e.hasUpdate) {
                 val newest = e.state!!.newer.first()
-                out += Row("Hide this update", "Until a newer version is released", onClick = {
+                if (e.state?.forced != true) out += Row("Hide this update", "Until a newer version is released", onClick = {
                     if (!Parental.isOn(activity) && InstallWork.status(e.packageName) == null) {
                         StoreVisibility.hideUpdate(activity,e.packageName,newest); refresh()
                     }

@@ -16,6 +16,13 @@ class StoreVisibilityTest {
         assertTrue(StoreVisibility.hiddenUpdate(marker,null))
         assertFalse(StoreVisibility.hiddenUpdate(null,release("1.9")))
     }
+    @Test fun successfulFreshNewerClearsOneTimeChoice() {
+        val old=StoreVisibility.Version("1.9",19).encode()
+        assertTrue(StoreVisibility.clearsOnFresh(old,release("1.10",20)))
+        assertFalse(StoreVisibility.clearsOnFresh(old,release("1.9",19)))
+        assertFalse(StoreVisibility.clearsOnFresh(old,null))
+        assertFalse(StoreVisibility.clearsOnFresh("forever",release("1.10",20)))
+    }
     @Test fun permanentHideDoesNotChangeRequiredDecision() {
         val required=release("1.10",20,true)
         val state=Updater.state(AppReleases(required.packageName,listOf(required)),"1.0",1,null,null)

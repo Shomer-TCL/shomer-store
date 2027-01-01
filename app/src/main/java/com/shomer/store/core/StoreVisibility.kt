@@ -23,18 +23,18 @@ internal object StoreVisibility {
     private fun prefs(c: Context) = c.getSharedPreferences(FILE, Context.MODE_PRIVATE)
     fun hiddenUpdate(setting: String?, newest: Release?): Boolean {
         if (setting == FOREVER) return true
-        val hidden = setting?.let(Version::decode) ?: return false
+        val hidden = setting?.let { Version.decode(it) } ?: return false
         if (newest == null) return true
         return if (hidden.code != null && newest.versionCode != null) newest.versionCode <= hidden.code
             else Versions.compare(newest.versionName, hidden.name) <= 0
     }
-    fun hideNew(c: Context, pkg: String) { prefs(c).edit().putBoolean(NEW+pkg,true).apply() }
-    fun hideUpdate(c: Context, pkg: String, newest: Release) {
+    @Synchronized fun hideNew(c: Context, pkg: String) { prefs(c).edit().putBoolean(NEW+pkg,true).apply() }
+    @Synchronized fun hideUpdate(c: Context, pkg: String, newest: Release) {
         prefs(c).edit().putString(UPDATE+pkg,Version(newest.versionName,newest.versionCode).encode()).apply()
     }
-    fun hideFuture(c: Context, pkg: String) { prefs(c).edit().putString(UPDATE+pkg, FOREVER).apply() }
-    fun show(c: Context, record: Hidden) { prefs(c).edit().remove((if (record.newApp) NEW else UPDATE)+record.pkg).apply() }
-    fun showUpdates(c: Context, pkg: String) { prefs(c).edit().remove(UPDATE+pkg).apply() }
+    @Synchronized fun hideFuture(c: Context, pkg: String) { prefs(c).edit().putString(UPDATE+pkg, FOREVER).apply() }
+    @Synchronized fun show(c: Context, record: Hidden) { prefs(c).edit().remove((if (record.newApp) NEW else UPDATE)+record.pkg).apply() }
+    @Synchronized fun showUpdates(c: Context, pkg: String) { prefs(c).edit().remove(UPDATE+pkg).apply() }
     fun isNewHidden(c: Context, pkg: String) = prefs(c).getBoolean(NEW+pkg,false)
     fun isUpdateHidden(c: Context, pkg: String, newest: Release?) = hiddenUpdate(prefs(c).getString(UPDATE+pkg,null),newest)
     fun records(c: Context): List<Hidden> = prefs(c).all.mapNotNull { (k,v) ->
@@ -45,6 +45,22 @@ internal object StoreVisibility {
             else -> null
         }
     }.sortedBy { it.pkg }
+    /** A successful fresh catalog permanently clears a one-time hide once a newer
+     * eligible update exists. Compare under the same lock as user preference edits. */
+    @Synchronized fun reconcileFresh(c: Context, apps: List<AppReleases>) {
+        val p = prefs(c)
+        for (app in apps) {
+            val key = UPDATE + app.packageName
+            val old = p.getString(key,null) ?: continue
+            if (old == FOREVER) continue
+            val newest = Updater.state(c,app).takeIf { it.installed }?.newer?.firstOrNull()
+            if (clearsOnFresh(old,newest) && p.getString(key,null) == old)
+                p.edit().remove(key).commit()
+        }
+    }
+    fun clearsOnFresh(setting: String?, newest: Release?): Boolean =
+        setting != null && setting != FOREVER && Version.decode(setting) != null &&
+            newest != null && !hiddenUpdate(setting,newest)
     /** Keep the real package and all release metadata for independent actions (e.g. rollback).
      * Only user-visible update choices are removed. Restart remains available in installed details. */
     fun display(c: Context, e: Entry): Entry? {
