@@ -222,7 +222,7 @@ def publish(pkg, name, version, force=False):
     LIST.insert(0, {
         "tag_name": f"{pkg}-{version}", "name": name + (" [force]" if force else ""), "draft": False,
         "body": f"{name} {version} (versionCode {version[0]}).\n\nA test app.\n\n- Faster start.\n- Bigger text in the list.\n",
-        "assets": [{"name": f.name, "size": f.stat().st_size, "browser_download_url": f"http://10.0.2.2:{PORT}/{f.name}"}],
+        "assets": [{"name": f.name, "size": f.stat().st_size, "digest": "sha256:" + __import__("hashlib").sha256(f.read_bytes()).hexdigest(), "browser_download_url": f"http://10.0.2.2:{PORT}/{f.name}"}],
     })
 
 

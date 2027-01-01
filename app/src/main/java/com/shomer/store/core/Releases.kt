@@ -73,7 +73,7 @@ object Releases {
                     versionCode = null,
                     force = FORCE.containsMatchIn(title),
                     apkUrl = apk.getString("browser_download_url"),
-                    sha256 = null,
+                    sha256 = apk.optString("digest").lowercase().takeIf { it.matches(Regex("sha256:[0-9a-f]{64}")) }?.removePrefix("sha256:"),
                     size = apk.optLong("size"),
                     tag = tag,
                     title = title,

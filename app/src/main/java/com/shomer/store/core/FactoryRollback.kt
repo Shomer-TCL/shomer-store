@@ -22,7 +22,7 @@ internal object FactoryRollback {
     private const val DIAG_SHA = "92af8c14a3bc389fbe07d85aad28d7723d2d74a732e20f946a178604af978173"
     private const val CORE_SHA = "a28e7ec62a46c32a8aef886bfc50c9a43c54342bea9e1e57f3d0eeb9c0e0bbbf"
     data class Choice(val pkg: String, val current: Long, val currentName: String,
-                      val factory: Long, val factoryName: String, val historical: Boolean)
+                      val factory: Long, val factoryName: String, val historical: Boolean, val currentSha256: String)
 
     private fun historical(pkg: String, code: Long, name: String) =
         pkg == DIAG && code == DIAG_CODE && name == DIAG_NAME
@@ -54,7 +54,10 @@ internal object FactoryRollback {
         if (!VersionPolicy.meetsRemembered(c,pkg,previousName,base.longVersionCode) ||
             !VersionPolicy.factoryRollbackAllowed(AppReleases(pkg,list),currentName,current.longVersionCode,previousName,base.longVersionCode)) return null
         if (special && base.longVersionCode != 2205301L) return null
-        return Choice(pkg,current.longVersionCode,currentName,base.longVersionCode,previousName,special)
+        val currentRelease = list.singleOrNull { it.versionName == currentName && (it.versionCode == null || it.versionCode == current.longVersionCode) } ?: return null
+        val releaseDigest = currentRelease.sha256?.lowercase()?.takeIf { it.matches(Regex("[0-9a-f]{64}")) } ?: return null
+        if (special && releaseDigest != DIAG_SHA) return null
+        return Choice(pkg,current.longVersionCode,currentName,base.longVersionCode,previousName,special,releaseDigest)
     }
 
     fun option(c: Context, pkg: String, apps: AppReleases?): Choice? =
@@ -101,8 +104,10 @@ internal object FactoryRollback {
         val base = factory(c,choice.pkg) ?: return@serialized failed("Built-in copy unavailable")
         val path = base.applicationInfo?.sourceDir ?: return@serialized failed("Built-in copy unavailable")
         if (!signedFactory(c,choice.pkg,path,choice.factory,choice.factoryName)) return@serialized failed("Built-in copy could not be verified")
-        if (choice.historical && (digest(File(installed.applicationInfo!!.sourceDir)) != DIAG_SHA || digest(File(path)) != CORE_SHA))
-            return@serialized failed("The temporary diagnostic or original phone service did not match the verified versions")
+        if (digest(File(installed.applicationInfo!!.sourceDir)) != choice.currentSha256)
+            return@serialized failed("The installed update does not match the removable release")
+        if (choice.historical && digest(File(path)) != CORE_SHA)
+            return@serialized failed("The original phone service does not match the verified built-in version")
         val policy = Policy(c)
         val dpm = c.getSystemService(DevicePolicyManager::class.java)
         val locked = dpm.isUninstallBlocked(policy.admin, choice.pkg)
