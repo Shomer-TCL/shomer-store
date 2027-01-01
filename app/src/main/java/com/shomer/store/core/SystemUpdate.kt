@@ -199,7 +199,7 @@ internal object SystemUpdate {
             for (w in all(c).filter { it.boot == 0 && it.error == null }) {
                 val app = live.firstOrNull { it.packageName == w.pkg }
                 val release = app?.releases?.singleOrNull { it.versionName == w.name && (it.versionCode == null || it.versionCode == w.to) }
-                if (app == null || release == null || !VersionPolicy.allowed(app,release) || !VersionPolicy.meetsRemembered(c,w.pkg,w.name)) {
+                if (app == null || release == null || !VersionPolicy.allowed(app,release) || !VersionPolicy.meetsRemembered(c,w.pkg,w.name,w.to)) {
                     remove(c,w)
                     return "A prepared update is no longer eligible. Check for updates again."
                 }

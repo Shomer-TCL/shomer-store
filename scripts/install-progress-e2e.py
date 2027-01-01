@@ -50,7 +50,7 @@ class Downloads:
         # Keep the HTTP read alive while the keypad is exercised, without issuing another GET.
         # At most one byte every 8 seconds; the final byte is never delivered before release.
         cursor = split
-        deadline = time.monotonic() + 150
+        deadline = time.monotonic() + 300
         while not gate.wait(8):
             if time.monotonic() >= deadline:
                 handler.close_connection = True

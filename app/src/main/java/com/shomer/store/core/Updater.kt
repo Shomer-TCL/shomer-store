@@ -30,9 +30,9 @@ object Updater {
         val live = apps.releases.singleOrNull { it.tag == release.tag } ?: throw Verifier.Rejected("This version is no longer available")
         if (live.apkUrl != release.apkUrl || live.sha256 != release.sha256 || live.versionName != release.versionName ||
             live.versionCode != release.versionCode || live.size != release.size || !VersionPolicy.allowed(apps, live) ||
-            !VersionPolicy.meetsRemembered(context, live.packageName, live.versionName) || live !in state(context, apps).newer)
+            !VersionPolicy.meetsRemembered(context, live.packageName, live.versionName, live.versionCode) || live !in state(context, apps).newer)
             throw Verifier.Rejected("This version is no longer eligible. Refresh the Store.")
-        if (checked != null && (checked.versionName != live.versionName || (live.versionCode != null && checked.versionCode != live.versionCode)))
+        if (checked != null && (checked.versionName != live.versionName || (live.versionCode != null && checked.versionCode != live.versionCode) || !VersionPolicy.meetsRemembered(context, live.packageName, checked.versionName, checked.versionCode)))
             throw Verifier.Rejected("The APK version does not match its release")
         return apps
     }
@@ -53,10 +53,10 @@ object Updater {
     }
 
     fun state(context: Context, apps: AppReleases): State {
-        val pi = Verifier.installedInfo(context, apps.packageName) ?: return State(apps, null, null, VersionPolicy.eligible(apps, null, null).filter { VersionPolicy.meetsRemembered(context, it.packageName, it.versionName) })
+        val pi = Verifier.installedInfo(context, apps.packageName) ?: return State(apps, null, null, VersionPolicy.eligible(apps, null, null).filter { VersionPolicy.meetsRemembered(context, it.packageName, it.versionName, it.versionCode) })
         val s = state(apps, pi.versionName ?: "", pi.longVersionCode,
             SystemUpdate.waiting(context, apps.packageName), SystemUpdate.held(context, apps.packageName))
-        return s.copy(newer = s.newer.filter { VersionPolicy.meetsRemembered(context, it.packageName, it.versionName) })
+        return s.copy(newer = s.newer.filter { VersionPolicy.meetsRemembered(context, it.packageName, it.versionName, it.versionCode) })
     }
 
     internal fun state(apps: AppReleases, name: String, code: Long, waiting: SystemUpdate.Waiting?, held: SystemUpdate.Held?): State {
@@ -168,7 +168,7 @@ object Updater {
                                 val live = Releases.fetch(fresh = true)
                                 VersionPolicy.remember(context,live)
                             }
-                            if (!VersionPolicy.meetsRemembered(context, verified.packageName, verified.versionName))
+                            if (!VersionPolicy.meetsRemembered(context, verified.packageName, verified.versionName, verified.versionCode))
                                 throw Verifier.Rejected("This version is below a required update")
                             val queued = SystemUpdate.waiting(context, verified.packageName)
                             if (queued != null && queued.to >= verified.versionCode)

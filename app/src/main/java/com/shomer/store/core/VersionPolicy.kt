@@ -16,11 +16,17 @@ internal object VersionPolicy {
             val f = floor(app) ?: continue
             val old = pref.getString(app.packageName, null)
             if (old == null || Versions.compare(f.versionName, old) > 0) edit.putString(app.packageName, f.versionName)
+            val known = app.releases.filter { it.force }.mapNotNull { it.versionCode }.maxOrNull()
+            if (known != null && known > pref.getLong("code:${app.packageName}", 0L))
+                edit.putLong("code:${app.packageName}", known)
         }
         check(edit.commit()) { "Could not save required update floors" }
     }
-    fun meetsRemembered(c: Context, pkg: String, name: String): Boolean =
-        prefs(c).getString(pkg, null)?.let { Versions.compare(name, it) >= 0 } ?: true
+    fun meetsRemembered(c: Context, pkg: String, name: String, code: Long? = null): Boolean {
+        val p = prefs(c)
+        val nameOk = p.getString(pkg, null)?.let { Versions.compare(name, it) >= 0 } ?: true
+        return nameOk && (code == null || code >= p.getLong("code:$pkg", 0L))
+    }
     fun eligible(apps: AppReleases, installedName: String?, installedCode: Long?): List<Release> =
         apps.releases.filter { r ->
             allowed(apps, r) && when {

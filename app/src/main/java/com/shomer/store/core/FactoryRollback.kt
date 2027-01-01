@@ -51,7 +51,7 @@ internal object FactoryRollback {
         if (special && list.none { it.versionName == currentName })
             list += Release(pkg, currentName, DIAG_CODE, false, "", DIAG_SHA, 0, "$pkg-$currentName", pkg, removable = true)
         if (list.isEmpty()) return null
-        if (!VersionPolicy.meetsRemembered(c,pkg,previousName) ||
+        if (!VersionPolicy.meetsRemembered(c,pkg,previousName,base.longVersionCode) ||
             !VersionPolicy.factoryRollbackAllowed(AppReleases(pkg,list),currentName,current.longVersionCode,previousName,base.longVersionCode)) return null
         if (special && base.longVersionCode != 2205301L) return null
         return Choice(pkg,current.longVersionCode,currentName,base.longVersionCode,previousName,special)
@@ -78,10 +78,10 @@ internal object FactoryRollback {
         }
         return md.digest().joinToString("") { "%02x".format(it) }
     }
-    private fun signedFactory(c: Context, pkg: String, path: String): Boolean {
+    private fun signedFactory(c: Context, pkg: String, path: String, code: Long, name: String): Boolean {
         val result = ApkVerifier.Builder(File(path)).build().verify()
         val info = c.packageManager.getPackageArchiveInfo(path,0) ?: return false
-        return info.packageName == pkg && result.isVerified && result.signerCertificates.size == 1 &&
+        return info.packageName == pkg && info.longVersionCode == code && info.versionName == name && result.isVerified && result.signerCertificates.size == 1 &&
             Config.sha256Hex(result.signerCertificates.single().encoded) == Config.allowedCert(c) &&
             (result.signingCertificateLineage?.size() ?: 1) <= 1
     }
@@ -100,7 +100,7 @@ internal object FactoryRollback {
         val installed = Verifier.installedInfo(c,choice.pkg) ?: return@serialized failed("App no longer installed")
         val base = factory(c,choice.pkg) ?: return@serialized failed("Built-in copy unavailable")
         val path = base.applicationInfo?.sourceDir ?: return@serialized failed("Built-in copy unavailable")
-        if (!signedFactory(c,choice.pkg,path)) return@serialized failed("Built-in copy could not be verified")
+        if (!signedFactory(c,choice.pkg,path,choice.factory,choice.factoryName)) return@serialized failed("Built-in copy could not be verified")
         if (choice.historical && (digest(File(installed.applicationInfo!!.sourceDir)) != DIAG_SHA || digest(File(path)) != CORE_SHA))
             return@serialized failed("The temporary diagnostic or original phone service did not match the verified versions")
         val policy = Policy(c)
