@@ -23,12 +23,12 @@ object Updater {
         try { return operation() } finally { commitLock.unlock() }
     }
 
-    private fun confirmCatalog(context: Context, release: Release, checked: Verifier.Checked? = null): AppReleases {
+    private fun confirmCatalog(context: Context, release: Release, checked: Verifier.Checked? = null, enrichLegacyDigest: Boolean = false): AppReleases {
         val all = Releases.fetch(fresh = true)
         VersionPolicy.remember(context, all)
         val apps = all.firstOrNull { it.packageName == release.packageName } ?: throw Verifier.Rejected("This release is no longer available")
         val live = apps.releases.singleOrNull { it.tag == release.tag } ?: throw Verifier.Rejected("This version is no longer available")
-        if (live.apkUrl != release.apkUrl || live.sha256 != release.sha256 || live.versionName != release.versionName ||
+        if (live.apkUrl != release.apkUrl || (live.sha256 != release.sha256 && !(enrichLegacyDigest && release.sha256 == null && live.sha256 != null)) || live.versionName != release.versionName ||
             live.versionCode != release.versionCode || live.size != release.size || !VersionPolicy.allowed(apps, live) ||
             !VersionPolicy.meetsRemembered(context, live.packageName, live.versionName, live.versionCode) || live !in state(context, apps).newer)
             throw Verifier.Rejected("This version is no longer eligible. Refresh the Store.")
@@ -108,20 +108,23 @@ object Updater {
         InstallAdmission.ifAllowed(allowed, onDenied) {
             withInstallAdmission(release.packageName, release.size) { ticket ->
                 InstallAdmission.ifAllowed(allowed, onDenied) {
-                    confirmCatalog(context, release)
+                    // Old offline catalog entries lacked a GitHub digest. Bind the requested tag and URL
+                    // to fresh metadata before any download, then require that exact digest at commit.
+                    val selected = confirmCatalog(context, release, enrichLegacyDigest = true)
+                        .releases.single { it.tag == release.tag }
                     withStagedApk(File(context.cacheDir, "dl")) { apk ->
-                        val sha = Http.download(release.apkUrl, apk) { n ->
+                        val sha = Http.download(selected.apkUrl, apk) { n ->
                             InstallWork.change(ticket, InstallWork.Phase.DOWNLOADING, n)
                             onProgress?.invoke(n)
                         }
                         InstallWork.change(ticket, InstallWork.Phase.CHECKING)
-                        val checked = Verifier.check(context, apk, release.packageName, release.sha256, sha)
+                        val checked = Verifier.check(context, apk, selected.packageName, selected.sha256, sha)
                         // Admission boundary: an already admitted PackageInstaller session is not canceled.
                         InstallWork.change(ticket, InstallWork.Phase.QUEUED)
                         serialized {
                             InstallAdmission.ifAllowed(allowed, onDenied) {
-                                val live = confirmCatalog(context, release, checked)
-                                val rechecked = Verifier.check(context, apk, release.packageName, release.sha256, sha)
+                                val live = confirmCatalog(context, selected, checked)
+                                val rechecked = Verifier.check(context, apk, selected.packageName, selected.sha256, sha)
                                 if ((required || !manualInstallsAllowed(context)) &&
                                     (live.latest.tag != release.tag || !InstallAdmission.requiredLatest(state(context, live), live.latest))) {
                                     noLongerRequired()
