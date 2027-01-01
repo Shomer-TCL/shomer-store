@@ -1060,7 +1060,14 @@ def main():
         expected = __import__("hashlib").sha256((APPS / f"{RADIO}-2.0.apk").read_bytes()).hexdigest()
         need(radio.get("sha256") == expected, "GitHub digest persisted in cache")
         radio.pop("sha256")
-        shell("printf %s " + __import__("shlex").quote(json.dumps(cached)) + " > " + cache_path, check=True)
+        # Catalogs may exceed Android's single shell-argument length. Copy the simulated old cache
+        # through the existing disposable-test agent, keeping the app-owned target inode.
+        legacy = OUT / "legacy-cache-fixture.json"
+        legacy.write_text(json.dumps(cached), encoding="utf-8")
+        remote = "/data/local/tmp/store-legacy-cache.json"
+        adb("push", str(legacy), remote)
+        shell(f"cat {remote} > {cache_path} && rm {remote}", check=True)
+        legacy.unlink()
         restart()
         blocked(GAMES, "Blocked, after Android started again")
         blocked(MAPS, "Only in the car, after Android started again")
