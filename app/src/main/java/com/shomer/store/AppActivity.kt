@@ -241,7 +241,8 @@ class AppActivity : ListScreen() {
             val flags = mutableListOf<String>()
             if (e.system) flags += "Built into the phone"
             if (Config.isProtected(pkg, packageName)) flags += "Protected"
-            if (policy.isHidden(pkg)) flags += "Hidden"
+            if (policy.isHidden(pkg)) flags += "Hidden from app menu"
+            if (e.storeUpdateHidden) flags += "Updates hidden in Store"
             if (!policy.isEnabled(pkg)) flags += "Turned off"
             if (!e.system && !Verifier.installedAllowed(this, pkg)) flags += "Wrong key"
             if (flags.isNotEmpty()) rows += Row("Status", flags.joinToString(", "), kind = Row.Kind.TEXT)

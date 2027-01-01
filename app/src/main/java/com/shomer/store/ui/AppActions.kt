@@ -88,7 +88,7 @@ class AppActions(
         }
         e.state?.waiting?.let { out += Row("Restart now…", "$it is ready to go in", onClick = { askRestart(activity) }) }
         if (!Parental.isOn(activity) && !Parental.isBlocked(activity,e.packageName)) {
-            if (!e.installed && rel != null) out += Row("Hide", onClick = {
+            if (!e.installed && rel != null) out += Row("Hide from Store", onClick = {
                 if (!Parental.isOn(activity) && InstallWork.status(e.packageName) == null) {
                     StoreVisibility.hideNew(activity,e.packageName); refresh()
                 }
@@ -106,7 +106,7 @@ class AppActions(
                     }
                 })
             }
-            if (e.storeUpdateHidden) out += Row("Show updates", onClick = {
+            if (e.storeUpdateHidden) out += Row("Show updates in Store", onClick = {
                 if (!Parental.isOn(activity)) { StoreVisibility.showUpdates(activity,e.packageName); refresh() }
             })
         }
@@ -143,8 +143,8 @@ class AppActions(
             out += Row("Force stop", onClick = { report(policy.forceStop(e.packageName), "Stopped") })
             if (policy.isDeviceOwner) {
                 val hidden = policy.isHidden(e.packageName)
-                out += Row(if (hidden) "Unhide" else "Hide", onClick = {
-                    report(policy.setHidden(e.packageName, !hidden), if (hidden) "Shown again" else "Hidden")
+                out += Row(if (hidden) "Show in app menu" else "Hide from app menu", onClick = {
+                    report(policy.setHidden(e.packageName, !hidden), if (hidden) "Shown in app menu" else "Hidden from app menu")
                     refresh()
                 })
             }

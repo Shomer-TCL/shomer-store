@@ -24,8 +24,8 @@ def app(tab,name,action):
 
 def unhide(name):
     p.store()
-    p.menu("Hidden apps and updates")
-    p.until("unhide menu",lambda:p.visible("Unhide apps or updates"))
+    p.menu("Hidden in Store")
+    p.until("unhide menu",lambda:p.visible("Hidden in Store"))
     p.pick(name)
 
 def before():
@@ -36,7 +36,7 @@ def main():
     p.prepare((f"{p.GAMES}-1.0",f"{p.RADIO}-1.0"),before=before)
     p.store()
     p.until("two updates visible",lambda:p.badge("Games")=="Update" and p.badge("Radio")=="Update",60)
-    app("New","Notes fixture","Hide")
+    app("New","Notes fixture","Hide from Store")
     p.store(); p.tab("New")
     p.need("Notes fixture" not in p.titles(),"new app hidden")
     p.need(p.version(NOTES) is None or p.version(NOTES)=="","not accidentally installed")
@@ -51,7 +51,11 @@ def main():
     p.tab("Installed"); p.pick("Radio")
     p.until("Radio detail",lambda:p.field("screen_title")=="Radio")
     p.need(p.field("soft_right")!="Update","hidden update cannot be installed from installed details")
-    p.key("BACK")
+    p.key("SOFT_LEFT")
+    p.until("installed app options",lambda:p.field("soft_left")=="Close")
+    p.go("Hide from app menu")  # existing device/launcher action, intentionally not activated
+    p.go("Show updates in Store")  # independent visibility preference
+    p.key("BACK","BACK")
     p.restart(); p.store(); p.tab("Updates")
     p.until("hides survive reboot",lambda:p.visible("Everything is up to date"),60)
     p.publish(p.GAMES,"Games","3.0")

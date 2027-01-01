@@ -348,7 +348,7 @@ class MainActivity : ListScreen() {
             showSystem = !showSystem
             reload(Reload.LOCAL)
         })
-        if (!Parental.isOn(this)) rows += Row("Hidden apps and updates", onClick = ::hiddenApps)
+        if (!Parental.isOn(this)) rows += Row("Hidden in Store", onClick = ::hiddenApps)
         rows += Row("Theme", Look.choice(this).label, onClick = ::chooseTheme)
         rows += Row("About", onClick = { about() })
         ListDialog(this, "Menu", rows).show()
@@ -363,11 +363,11 @@ class MainActivity : ListScreen() {
                     StoreVisibility.show(this,record)
                     drawHeader()
                     drawList()
-                    toastShort("Shown again")
+                    toastShort("Shown in Store again")
                 }
             })
         }
-        ListDialog(this,"Unhide apps or updates",rows.ifEmpty { listOf(Row("Nothing hidden",kind = Row.Kind.NOTICE)) }).show()
+        ListDialog(this,"Hidden in Store",rows.ifEmpty { listOf(Row("Nothing hidden",kind = Row.Kind.NOTICE)) }).show()
     }
 
     private fun chooseTheme() {
