@@ -462,7 +462,9 @@ def main():
             need("Success" not in shell(f"pm uninstall {pkg}") and p.version(pkg) == "1.0", f"on: Android refuses to uninstall {pkg}")
 
     with p.part('installs, an ordinary update, a required update'):
-        p.publish(RADIO, "Radio", "2.0")
+        # prepare() already published Radio 2.0. The real GitHub releases API has a unique
+        # tag per release; a duplicate synthetic row invalidates the catalog rather than updating it.
+        need(sum(r["tag_name"] == f"{RADIO}-2.0" for r in p.LIST) == 1, "ordinary Radio 2.0 is published exactly once")
         p.publish(GAMES, "Games", "2.0", force=True)
         p.while_on("installs and updates")
         shell(f"cmd jobscheduler run -f {STORE} 3001")
