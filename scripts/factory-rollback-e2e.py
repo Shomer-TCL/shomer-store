@@ -31,7 +31,18 @@ def detail():
     p.until("fixture details",lambda:p.field("screen_title")=="Games")
 p.LIST.clear();publish("1.0");publish("2.0",removable=True)
 refresh();update("2.0")
-detail();p.menu("Remove updates…")
+# A marker alone, or a different signed APK with the same version, must not authorize removal.
+asset=p.LIST[0]["assets"][0]; correct=asset.pop("digest")
+refresh();detail();p.key("SOFT_LEFT")
+p.until("missing digest protects the core",lambda:p.visible("Can't remove updates"))
+assert not p.visible("Remove updates…") and p.version(pkg)=="2.0"
+asset["digest"]="sha256:"+"0"*64
+refresh();detail();p.menu("Remove updates…");p.pick("Restore")
+p.until("different installed digest is refused",lambda:p.visible("Failed"))
+assert p.version(pkg)=="2.0"
+p.pick("OK")
+asset["digest"]=correct
+refresh();detail();p.menu("Remove updates…")
 p.until("explicit restore confirmation",lambda:p.visible("Restore"))
 p.pick("Restore")
 p.until("system update removed and original still installed",lambda:p.version(pkg)=="1.0",90)
