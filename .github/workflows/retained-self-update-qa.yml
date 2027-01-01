@@ -1,0 +1,69 @@
+name: Exact retained Store self-update retry
+on:
+  push:
+    branches: [qa-7c82973-self-update-exact]
+    paths: ['.github/workflows/retained-self-update-qa.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  retained:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      STORE_QA_GROUP: self-update
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 7c82973886479a15a1918338c8de2b4687e8c43c
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          packages: 'platform-tools'
+      - name: Verify and extract exact immutable original Store fixture, no build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          commit=7c82973886479a15a1918338c8de2b4687e8c43c
+          run=53106131364
+          artifact=18388636898
+          digest=2c08ee83b08b6914e27537892381dcac3eaae0ddf35ee9f36f4a3451fe49a5a3
+          test "$(git rev-parse HEAD)" = "$commit"
+          listed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?name=store-e2e-inputs")
+          jq -e --argjson artifact "$artifact" --arg digest "sha256:$digest" --argjson run "$run" --arg commit "$commit" '[.artifacts[] | [.id,.expired,.digest,.workflow_run.id,.workflow_run.head_sha]] == [[$artifact,false,$digest,$run,$commit]]' <<< "$listed" >/dev/null
+          mkdir -p "$RUNNER_TEMP/store-e2e-inputs"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > "$RUNNER_TEMP/store-fixture.zip"
+          echo "$digest  $RUNNER_TEMP/store-fixture.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/store-fixture.zip" -d "$RUNNER_TEMP/store-e2e-inputs"
+          test "$(cat "$RUNNER_TEMP/store-e2e-inputs/commit.txt")" = "$commit"
+          tar -xf "$RUNNER_TEMP/store-e2e-inputs/inputs.tar"
+          sha256sum -c "$RUNNER_TEMP/store-e2e-inputs/inputs.sha256"
+      - name: Allow runner group to use KVM
+        run: |
+          sudo chown root:"$(id -gn)" /dev/kvm
+          sudo chmod 0660 /dev/kvm
+      - name: Free runner disk for emulator
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost "$AGENT_TOOLSDIRECTORY/CodeQL"; df -h /
+      - run: mkdir -p smoke-out
+      - name: Exercise original self-update native journey on exact retained fixtures
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 30
+          arch: x86_64
+          target: default
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -wipe-data -writable-system -logcat *:V -logcat-output ${{ github.workspace }}/smoke-out/guest-logcat.txt
+          script: bash .github/scripts/store-e2e-group.sh
+      - name: Keep exact retry diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: store-retained-self-update-attempt-${{ github.run_attempt }}
+          path: smoke-out/
+          retention-days: 5
+          if-no-files-found: ignore
