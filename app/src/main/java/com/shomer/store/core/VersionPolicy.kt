@@ -5,6 +5,9 @@ import android.content.Context
 internal object VersionPolicy {
     private const val FILE = "version_floors"
     private fun prefs(c: Context) = c.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+    /** Only a legacy GitHub record without a digest may be enriched, never a known digest replaced. */
+    fun sameReleaseDigest(cached: String?, live: String?, enrichLegacy: Boolean): Boolean =
+        cached == live || (enrichLegacy && cached == null && live != null && live.matches(Regex("[0-9a-f]{64}")))
     fun floor(apps: AppReleases): Release? = apps.releases.filter { it.force }.maxWithOrNull(Comparator { a,b -> Releases.compareReleases(a,b) })
     fun allowed(apps: AppReleases, release: Release): Boolean =
         release.packageName == apps.packageName && release in apps.releases &&

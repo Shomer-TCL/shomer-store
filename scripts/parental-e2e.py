@@ -1052,6 +1052,15 @@ def main():
         need(version(RADIO) == "1.0", "without the password it stays")
 
     with part('Android starts again'):
+        # Exact GitHub digests survive cache writes. Simulate an old pre-digest cache for Radio;
+        # its next actual post-reboot install must bind the fresh digest rather than fail or skip checking.
+        cache_path = f"/data/data/{STORE}/cache/catalog-v1.json"
+        cached = json.loads(shell(f"cat {cache_path}"))
+        radio = next(r for r in cached["releases"] if r["tag"] == f"{RADIO}-2.0")
+        expected = __import__("hashlib").sha256((APPS / f"{RADIO}-2.0.apk").read_bytes()).hexdigest()
+        need(radio.get("sha256") == expected, "GitHub digest persisted in cache")
+        radio.pop("sha256")
+        shell("printf %s " + __import__("shlex").quote(json.dumps(cached)) + " > " + cache_path, check=True)
         restart()
         blocked(GAMES, "Blocked, after Android started again")
         blocked(MAPS, "Only in the car, after Android started again")

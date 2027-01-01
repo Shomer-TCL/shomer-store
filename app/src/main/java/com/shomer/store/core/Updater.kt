@@ -28,7 +28,7 @@ object Updater {
         VersionPolicy.remember(context, all)
         val apps = all.firstOrNull { it.packageName == release.packageName } ?: throw Verifier.Rejected("This release is no longer available")
         val live = apps.releases.singleOrNull { it.tag == release.tag } ?: throw Verifier.Rejected("This version is no longer available")
-        if (live.apkUrl != release.apkUrl || (live.sha256 != release.sha256 && !(enrichLegacyDigest && release.sha256 == null && live.sha256 != null)) || live.versionName != release.versionName ||
+        if (live.apkUrl != release.apkUrl || !VersionPolicy.sameReleaseDigest(release.sha256, live.sha256, enrichLegacyDigest && !Config.useIndex) || live.versionName != release.versionName ||
             live.versionCode != release.versionCode || live.size != release.size || !VersionPolicy.allowed(apps, live) ||
             !VersionPolicy.meetsRemembered(context, live.packageName, live.versionName, live.versionCode) || live !in state(context, apps).newer)
             throw Verifier.Rejected("This version is no longer eligible. Refresh the Store.")

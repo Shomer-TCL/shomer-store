@@ -72,6 +72,7 @@ base {
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
     implementation("androidx.recyclerview:recyclerview:1.4.0")
     // Verifies APK signatures (v1/v2/v3) on the device before anything is installed.
     implementation("com.android.tools.build:apksig:9.4.1")

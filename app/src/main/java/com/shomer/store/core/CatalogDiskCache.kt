@@ -38,24 +38,31 @@ internal object CatalogDiskCache {
             require(at > 0)
             val list = root.getJSONArray("releases")
             val records = (0 until list.length()).map { i ->
-                val item = list.getJSONObject(i)
-                val tag = item.getString("tag")
-                val (pkg, ver) = Releases.parseTag(tag) ?: error("Invalid cached tag")
-                Release(pkg, ver, null, item.getBoolean("force"), item.getString("apkUrl"),
-                    item.optString("sha256").takeIf { it.matches(Regex("[0-9a-f]{64}")) }, item.getLong("size"), tag, item.getString("title"), item.getString("body"), item.optBoolean("removable", false))
+                decodeRecord(list.getJSONObject(i))
             }
             require(records.map { it.tag }.distinct().size == records.size)
             Saved(Releases.group(records), at)
         }.getOrNull()
     }
 
+    // Public GitHub listing records only. Never reconstruct a signed-index record from this cache.
+    internal fun decodeRecord(item: JSONObject): Release {
+        val tag = item.getString("tag")
+        val (pkg, ver) = Releases.parseTag(tag) ?: error("Invalid cached tag")
+        return Release(pkg, ver, null, item.getBoolean("force"), item.getString("apkUrl"),
+            item.optString("sha256").takeIf { it.matches(Regex("[0-9a-f]{64}")) }, item.getLong("size"),
+            tag, item.getString("title"), item.getString("body"), item.optBoolean("removable", false))
+    }
+    internal fun encodeRecord(r: Release): JSONObject =
+        JSONObject().put("tag", r.tag).put("force", r.force).put("apkUrl", r.apkUrl)
+            .put("size", r.size).put("title", r.title).put("body", r.body).put("removable", r.removable)
+            .put("sha256", r.sha256 ?: JSONObject.NULL)
+
     fun write(context: Context, snapshot: Saved) {
         if (Config.useIndex) return
         val list = JSONArray()
         snapshot.releases.flatMap { it.releases }.forEach { r ->
-            list.put(JSONObject().put("tag", r.tag).put("force", r.force).put("apkUrl", r.apkUrl)
-                .put("size", r.size).put("title", r.title).put("body", r.body).put("removable", r.removable)
-                .put("sha256", r.sha256 ?: JSONObject.NULL))
+            list.put(encodeRecord(r))
         }
         val bytes = JSONObject().put("format", 1).put("repo", Config.releasesRepo)
             .put("api", BuildConfig.API_BASE).put("at", snapshot.at).put("releases", list).toString().toByteArray(Charsets.UTF_8)
