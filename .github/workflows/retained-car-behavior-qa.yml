@@ -1,0 +1,90 @@
+name: Exact retained Store Car behavioral cleanup proof
+on:
+  push:
+    branches: [qa-7c82973-car-behavior-exact]
+    paths: ['.github/workflows/retained-car-behavior-qa.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  retained:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        journey: [car]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: |
+            21
+            17
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          packages: 'platform-tools'
+      - name: Verify and extract exact retained supplemental artifact, no app rebuild
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          commit=7c82973886479a15a1918338c8de2b4687e8c43c
+          run=53106131283
+          artifact=18388362588
+          digest=124fd838ea1eebdab3813e459fc2d637163e84ba0d36260fdafb93f1dfb84060
+          git merge-base --is-ancestor "$commit" HEAD
+          diff -u <(printf '%s\n' .github/workflows/retained-car-behavior-qa.yml scripts/car-retained-e2e.py scripts/ownapps-e2e.py) <(git diff --name-only "$commit" HEAD | sort)
+          listed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?name=native-inputs-$run")
+          jq -e --argjson artifact "$artifact" --arg digest "sha256:$digest" --argjson run "$run" --arg commit "$commit" '[.artifacts[] | [.id,.expired,.digest,.workflow_run.id,.workflow_run.head_sha]] == [[$artifact,false,$digest,$run,$commit]]' <<< "$listed" >/dev/null
+          mkdir native-inputs
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > "$RUNNER_TEMP/store-phone-fixture.zip"
+          echo "$digest  $RUNNER_TEMP/store-phone-fixture.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/store-phone-fixture.zip" -d native-inputs
+          test "$(cat native-inputs/candidate.sha)" = "$commit"
+          test "$(cat native-inputs/run.id)" = "$run"
+          (cd native-inputs && sha256sum --check --strict SHA256SUMS)
+          cp -a native-inputs/app/. app/
+          cp -a native-inputs/testapps-out .
+          cp -a native-inputs/phone-apks .
+          cp -a native-inputs/pair-apks .
+      - name: Allow KVM and free disk
+        run: |
+          sudo chown root:"$(id -gn)" /dev/kvm
+          sudo chmod 0660 /dev/kvm
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost "$AGENT_TOOLSDIRECTORY/CodeQL"; df -h /
+          mkdir -p smoke-out
+      - name: Exercise unchanged whole-phone own-apps journey on exact retained APKs
+        if: matrix.journey == 'full'
+        timeout-minutes: 70
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 30
+          arch: x86_64
+          target: default
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -wipe-data -logcat *:V -logcat-output ${{ github.workspace }}/smoke-out/guest-logcat.txt
+          script: python3 scripts/ownapps-e2e.py phone
+      - name: Exercise unchanged Car closure assertion on exact retained APKs
+        if: matrix.journey == 'car'
+        timeout-minutes: 35
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 30
+          arch: x86_64
+          target: default
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -wipe-data -logcat *:V -logcat-output ${{ github.workspace }}/smoke-out/guest-logcat.txt
+          script: python3 scripts/car-retained-e2e.py
+      - name: Keep exact retry diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: car-behavior-retained-${{ matrix.journey }}-${{ github.run_attempt }}
+          path: smoke-out/
+          retention-days: 5
+          if-no-files-found: ignore

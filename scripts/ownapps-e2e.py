@@ -560,9 +560,17 @@ def car_of_the_phone():
     said = shell("logcat -d -s ShomerParental:V CarCheck:I")
     print("the end of the session:", "\n".join(said.splitlines()[-8:]), flush=True)
     end = re.search(rf"{session.id} session ended, (.*); night (\S+); left (\w+); hidden=(\w+)", said)
-    need("the car session: true" in said and end is not None, "blocking Car ended the running session first")
+    # The phone can kill the now-closed provider before Binder sends its response. Require
+    # actual completion of this exact session and a successful goodbye BEFORE that lost
+    # acknowledgment, never treat unrelated Binder failure alone as success.
+    after_end = said[end.end():] if end else ""
+    acknowledged = "the car session: true" in after_end
+    goodbye = re.search(rf"{session.id} goodbye in the car true", after_end)
+    lost_ack = re.search(r"ShomerParental: end the car session\s*\n[^\n]*ShomerParental: android\.os\.DeadObjectException", after_end)
+    ended = end is not None and (acknowledged or goodbye is not None and lost_ack is not None and goodbye.end() < lost_ack.start())
+    need(ended, "blocking Car ended the exact running session before successful or lost Binder acknowledgment")
     if end:
-        need(end.group(2) == session.night and end.group(3) == "false",
+        need(end.group(2) == session.night and end.group(3) == "false" and end.group(4) == "true",
              f"cleanly: the night mode is as before ({session.night}), nothing of the session is left: {end.group(0)}")
     until("Car hidden", lambda: p.hidden(CAR), 30)
     need(not shell(f"pidof {CAR}").strip(), "Car no longer runs")
